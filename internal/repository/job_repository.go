@@ -27,6 +27,9 @@ type jobDocument struct {
 	Step            *contracts.ImageStep    `bson:"step,omitempty"`
 	DocStep         *contracts.DocumentStep `bson:"doc_step,omitempty"`
 	Pages           []contracts.PageInfo    `bson:"pages,omitempty"`
+	AudioStep       *contracts.AudioStep    `bson:"audio_step,omitempty"`
+	AudioEncode     *contracts.AudioEncode  `bson:"audio_encode,omitempty"`
+	Audio           *contracts.AudioInfo    `bson:"audio,omitempty"`
 	Encode          *contracts.Encode       `bson:"encode,omitempty"`
 	Animation       *contracts.Animation    `bson:"animation,omitempty"`
 	IntermediateKey string                  `bson:"intermediate_key"`
@@ -132,6 +135,12 @@ func (r *JobRepository) ApplyResult(ctx context.Context, res contracts.JobResult
 		if res.Pages != nil {
 			set["pages"] = res.Pages
 		}
+		if res.Audio != nil {
+			set["audio"] = res.Audio
+		}
+		if res.AudioEncode != nil {
+			set["audio_encode"] = res.AudioEncode
+		}
 	}
 
 	var doc jobDocument
@@ -181,6 +190,9 @@ func toJobDocument(j domain.Job) jobDocument {
 		Step:            j.Step,
 		DocStep:         j.DocStep,
 		Pages:           j.Pages,
+		AudioStep:       j.AudioStep,
+		AudioEncode:     j.AudioEncode,
+		Audio:           j.Audio,
 		Encode:          j.Encode,
 		Animation:       j.Animation,
 		IntermediateKey: j.IntermediateKey,
@@ -234,6 +246,9 @@ func fromJobDocument(doc jobDocument) (domain.Job, error) {
 		Step:            doc.Step,
 		DocStep:         doc.DocStep,
 		Pages:           doc.Pages,
+		AudioStep:       doc.AudioStep,
+		AudioEncode:     doc.AudioEncode,
+		Audio:           doc.Audio,
 		Encode:          doc.Encode,
 		Animation:       doc.Animation,
 		IntermediateKey: doc.IntermediateKey,

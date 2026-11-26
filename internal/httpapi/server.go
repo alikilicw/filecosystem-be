@@ -99,6 +99,17 @@ func (s *Server) Handler(ctx context.Context) http.Handler {
 			r.Post("/{sessionID}/reset", s.handleResetDocumentSession)
 			r.Get("/{sessionID}/download", s.handleDownloadDocumentSession)
 		})
+
+		// An audio session holds the versions of one upload, each made from
+		// the original with the steps up to it.
+		r.Route("/audio/sessions", func(r chi.Router) {
+			r.Post("/", s.handleCreateAudioSession)
+			r.Get("/{sessionID}", s.handleGetAudioSession)
+			r.Post("/{sessionID}/edits", s.handleEditAudioSession)
+			r.Post("/{sessionID}/undo", s.handleUndoAudioSession)
+			r.Post("/{sessionID}/reset", s.handleResetAudioSession)
+			r.Get("/{sessionID}/download", s.handleDownloadAudioSession)
+		})
 	})
 
 	return r

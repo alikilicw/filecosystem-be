@@ -34,6 +34,9 @@ func failedMessage(kind contracts.Kind, code ...string) string {
 		case contracts.FailTooManyPages:
 			return fmt.Sprintf("A document can have at most %d pages.", contracts.MaxDocumentPages)
 		case contracts.FailUnreadable:
+			if kind == contracts.KindAudio {
+				return "The file is damaged or is not an audio file."
+			}
 			return "The file is damaged or is not a PDF, an office document or an image."
 		case contracts.FailConvert:
 			return "The office document could not be converted to PDF."
@@ -41,10 +44,15 @@ func failedMessage(kind contracts.Kind, code ...string) string {
 			return "Every page already has text: there is nothing to read."
 		case contracts.FailWord:
 			return "The PDF could not be turned into a Word file."
+		case contracts.FailTooLong:
+			return fmt.Sprintf("An audio file can be at most %d minutes long.", contracts.MaxAudioDurationMs/60000)
 		}
 	}
-	if kind == contracts.KindDocument {
+	switch kind {
+	case contracts.KindDocument:
 		return "The document could not be processed."
+	case contracts.KindAudio:
+		return "The audio could not be processed."
 	}
 	return "The image could not be processed."
 }

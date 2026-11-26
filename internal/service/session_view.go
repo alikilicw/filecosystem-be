@@ -12,20 +12,25 @@ import (
 // VersionView is one version as the editor sees it. Width and Height are one
 // frame's size; SizeBytes is the exact size of the file a download gives.
 type VersionView struct {
-	ID         uuid.UUID               `json:"id"`
-	Seq        int                     `json:"seq"`
-	Operation  contracts.Operation     `json:"operation"`
-	Status     contracts.Status        `json:"status"`
-	Step       *contracts.ImageStep    `json:"step,omitempty"`
-	DocStep    *contracts.DocumentStep `json:"doc_step,omitempty"`
-	Encode     *contracts.Encode       `json:"encode,omitempty"`
-	Animation  *contracts.Animation    `json:"animation,omitempty"`
-	Width      int                     `json:"width,omitempty"`
-	Height     int                     `json:"height,omitempty"`
-	FileName   string                  `json:"file_name,omitempty"`
-	SizeBytes  int64                   `json:"size_bytes,omitempty"`
-	MimeType   string                  `json:"mime_type,omitempty"`
-	PreviewURL string                  `json:"preview_url,omitempty"`
+	ID        uuid.UUID               `json:"id"`
+	Seq       int                     `json:"seq"`
+	Operation contracts.Operation     `json:"operation"`
+	Status    contracts.Status        `json:"status"`
+	Step      *contracts.ImageStep    `json:"step,omitempty"`
+	DocStep   *contracts.DocumentStep `json:"doc_step,omitempty"`
+	// AudioStep, AudioEncode and Audio describe an audio version. Audio's
+	// waveform is filled for the head only.
+	AudioStep   *contracts.AudioStep   `json:"audio_step,omitempty"`
+	AudioEncode *contracts.AudioEncode `json:"audio_encode,omitempty"`
+	Audio       *contracts.AudioInfo   `json:"audio,omitempty"`
+	Encode      *contracts.Encode      `json:"encode,omitempty"`
+	Animation   *contracts.Animation   `json:"animation,omitempty"`
+	Width       int                    `json:"width,omitempty"`
+	Height      int                    `json:"height,omitempty"`
+	FileName    string                 `json:"file_name,omitempty"`
+	SizeBytes   int64                  `json:"size_bytes,omitempty"`
+	MimeType    string                 `json:"mime_type,omitempty"`
+	PreviewURL  string                 `json:"preview_url,omitempty"`
 	// PageCount is a document version's number of pages.
 	PageCount int `json:"page_count,omitempty"`
 	// Pages is filled for the head of a document session only: it is one URL
@@ -147,6 +152,7 @@ func (s *SessionService) Get(ctx context.Context, kind contracts.Kind, id uuid.U
 	}
 	hv := v.History[len(v.History)-1]
 	hv.Pages = s.pages(ctx, head)
+	hv.Audio = head.Audio
 	v.Head = &hv
 	v.CanUndo = head.ParentID != uuid.Nil
 	v.Edited = head.ID != session.SourceID
@@ -155,21 +161,24 @@ func (s *SessionService) Get(ctx context.Context, kind contracts.Kind, id uuid.U
 
 func (s *SessionService) version(ctx context.Context, j domain.Job) VersionView {
 	v := VersionView{
-		ID:        j.ID,
-		Seq:       j.Seq,
-		Operation: j.Operation,
-		Status:    j.Status,
-		Step:      j.Step,
-		DocStep:   j.DocStep,
-		PageCount: len(j.Pages),
-		Encode:    j.Encode,
-		Animation: j.Animation,
-		Width:     j.Width,
-		Height:    j.Height,
-		FileName:  j.ResultName,
-		SizeBytes: j.ResultSize,
-		MimeType:  j.ResultMime,
-		CreatedAt: j.CreatedAt,
+		ID:          j.ID,
+		Seq:         j.Seq,
+		Operation:   j.Operation,
+		Status:      j.Status,
+		Step:        j.Step,
+		DocStep:     j.DocStep,
+		AudioStep:   j.AudioStep,
+		AudioEncode: j.AudioEncode,
+		Audio:       withoutPeaks(j.Audio),
+		PageCount:   len(j.Pages),
+		Encode:      j.Encode,
+		Animation:   j.Animation,
+		Width:       j.Width,
+		Height:      j.Height,
+		FileName:    j.ResultName,
+		SizeBytes:   j.ResultSize,
+		MimeType:    j.ResultMime,
+		CreatedAt:   j.CreatedAt,
 	}
 	if j.PreviewKey != "" {
 		if url, err := s.storage.ObjectURL(ctx, j.PreviewKey); err != nil {
@@ -211,4 +220,15 @@ func lastFailureCode(jobs []domain.Job) string {
 		}
 	}
 	return ""
+}
+
+// withoutPeaks is an audio version's measurements without its waveform,
+// which only the head carries.
+func withoutPeaks(a *contracts.AudioInfo) *contracts.AudioInfo {
+	if a == nil {
+		return nil
+	}
+	out := *a
+	out.Peaks = nil
+	return &out
 }

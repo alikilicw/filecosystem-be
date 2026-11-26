@@ -211,6 +211,61 @@ func (s *Server) handleDownloadDocumentSession(w http.ResponseWriter, r *http.Re
 	s.download(w, r, contracts.KindDocument)
 }
 
+// handleCreateAudioSession opens one uploaded audio file.
+func (s *Server) handleCreateAudioSession(w http.ResponseWriter, r *http.Request) {
+	var req createSessionRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	fileID, ok := parseUUID(w, req.FileID, "file_id")
+	if !ok {
+		return
+	}
+	session, err := s.sessions.CreateAudio(r.Context(), fileID)
+	if err != nil {
+		writeServiceError(w, s.log, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"session": session})
+}
+
+func (s *Server) handleGetAudioSession(w http.ResponseWriter, r *http.Request) {
+	s.sessionAction(w, r, http.StatusOK, s.kindAction(contracts.KindAudio, s.sessions.Get))
+}
+
+type editAudioSessionRequest struct {
+	Step   *contracts.AudioStep       `json:"step"`
+	Encode *service.AudioEncodeChange `json:"encode"`
+}
+
+func (s *Server) handleEditAudioSession(w http.ResponseWriter, r *http.Request) {
+	var req editAudioSessionRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	if req.Step == nil && req.Encode == nil {
+		writeError(w, http.StatusBadRequest, "invalid_input", "step or encode is required")
+		return
+	}
+	s.sessionAction(w, r, http.StatusAccepted, func(ctx context.Context, id uuid.UUID) (service.SessionView, error) {
+		return s.sessions.EditAudio(ctx, id, service.AudioEditInput{Step: req.Step, Encode: req.Encode})
+	})
+}
+
+func (s *Server) handleUndoAudioSession(w http.ResponseWriter, r *http.Request) {
+	s.sessionAction(w, r, http.StatusOK, s.kindAction(contracts.KindAudio, s.sessions.Undo))
+}
+
+func (s *Server) handleResetAudioSession(w http.ResponseWriter, r *http.Request) {
+	s.sessionAction(w, r, http.StatusOK, s.kindAction(contracts.KindAudio, s.sessions.Reset))
+}
+
+func (s *Server) handleDownloadAudioSession(w http.ResponseWriter, r *http.Request) {
+	s.download(w, r, contracts.KindAudio)
+}
+
 func (s *Server) download(w http.ResponseWriter, r *http.Request, kind contracts.Kind) {
 	id, ok := parseUUID(w, chi.URLParam(r, "sessionID"), "session_id")
 	if !ok {

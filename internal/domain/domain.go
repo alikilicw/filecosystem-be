@@ -81,6 +81,12 @@ type Job struct {
 	DocStep   *contracts.DocumentStep
 	// Pages are a document version's pages, once the worker reports them.
 	Pages []contracts.PageInfo
+	// AudioStep is an audio version's own edit; nil when only the encoding
+	// changed. AudioEncode is how it is written, and Audio what the worker
+	// measured once it reports back.
+	AudioStep   *contracts.AudioStep
+	AudioEncode *contracts.AudioEncode
+	Audio       *contracts.AudioInfo
 	// Encode is how the result is written: requested while queued, actual once
 	// the worker reports back.
 	Encode          *contracts.Encode
