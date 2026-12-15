@@ -1,6 +1,8 @@
 package service
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/alikilicw/filecosystem-be/internal/contracts"
@@ -41,7 +43,7 @@ func TestNormalizeAudioStep(t *testing.T) {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
 		}
-		if got != *tc.want {
+		if !reflect.DeepEqual(got, *tc.want) {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, *tc.want)
 		}
 	}
@@ -102,5 +104,98 @@ func TestInFormat(t *testing.T) {
 	}
 	if !inFormat(domain.Job{Operation: contracts.OpEdit}, contracts.AudioMP3) {
 		t.Error("an edit is written in its format")
+	}
+}
+
+func TestNormalizeVolumeAndFade(t *testing.T) {
+	const dur = 10_000
+	ok := []struct {
+		name string
+		in   contracts.AudioStep
+		want contracts.AudioStep
+	}{
+		{"gain rounds", contracts.AudioStep{Op: contracts.AudioVolume, Mode: contracts.VolumeGain, GainDb: 3.04},
+			contracts.AudioStep{Op: contracts.AudioVolume, Mode: contracts.VolumeGain, GainDb: 3}},
+		{"normalize default", contracts.AudioStep{Op: contracts.AudioVolume, Mode: contracts.VolumeNormalize, GainDb: 9, Measured: true},
+			contracts.AudioStep{Op: contracts.AudioVolume, Mode: contracts.VolumeNormalize, TargetLufs: contracts.DefaultAudioLufs}},
+		{"fade both", contracts.AudioStep{Op: contracts.AudioFade, FadeInMs: 2000, FadeOutMs: 3000},
+			contracts.AudioStep{Op: contracts.AudioFade, FadeInMs: 2000, FadeOutMs: 3000, StartMs: 7000}},
+		{"fade in only", contracts.AudioStep{Op: contracts.AudioFade, FadeInMs: 500, StartMs: 4},
+			contracts.AudioStep{Op: contracts.AudioFade, FadeInMs: 500}},
+	}
+	for _, tc := range ok {
+		got, err := normalizeAudioStep(tc.in, dur)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %+v, %v; want %+v", tc.name, got, err, tc.want)
+		}
+	}
+	bad := []contracts.AudioStep{
+		{Op: contracts.AudioVolume, Mode: contracts.VolumeGain, GainDb: 0},
+		{Op: contracts.AudioVolume, Mode: contracts.VolumeGain, GainDb: 25},
+		{Op: contracts.AudioVolume, Mode: contracts.VolumeNormalize, TargetLufs: -40},
+		{Op: contracts.AudioVolume, Mode: "loud"},
+		{Op: contracts.AudioFade},
+		{Op: contracts.AudioFade, FadeInMs: 50},
+		{Op: contracts.AudioFade, FadeInMs: 6000, FadeOutMs: 6000},
+		{Op: contracts.AudioFade, FadeOutMs: -1},
+	}
+	for _, in := range bad {
+		if got, err := normalizeAudioStep(in, dur); err == nil {
+			t.Errorf("%+v: accepted as %+v", in, got)
+		}
+	}
+}
+
+func TestNormalizeSpeedPitchDenoiseSilenceJoin(t *testing.T) {
+	const dur = 10_000
+	id := "6f1c9a52-6a1e-4a5f-9d8e-2b1f0c3d4e5f"
+	ok := []struct {
+		name string
+		in   contracts.AudioStep
+		want contracts.AudioStep
+	}{
+		{"speed defaults to keeping the pitch", contracts.AudioStep{Op: contracts.AudioSpeed, Factor: 1.254, StartMs: 9},
+			contracts.AudioStep{Op: contracts.AudioSpeed, Mode: contracts.SpeedTempo, Factor: 1.25}},
+		{"speed like a record", contracts.AudioStep{Op: contracts.AudioSpeed, Mode: contracts.SpeedRate, Factor: 0.8},
+			contracts.AudioStep{Op: contracts.AudioSpeed, Mode: contracts.SpeedRate, Factor: 0.8}},
+		{"pitch down", contracts.AudioStep{Op: contracts.AudioPitch, Semitones: -3},
+			contracts.AudioStep{Op: contracts.AudioPitch, Semitones: -3}},
+		{"denoise default", contracts.AudioStep{Op: contracts.AudioDenoise},
+			contracts.AudioStep{Op: contracts.AudioDenoise, Mode: contracts.DenoiseMedium}},
+		{"silence default threshold", contracts.AudioStep{Op: contracts.AudioSilence, MinSilenceMs: 700, KeepMs: 200},
+			contracts.AudioStep{Op: contracts.AudioSilence, ThresholdDb: contracts.DefaultSilenceDb, MinSilenceMs: 700, KeepMs: 200}},
+		{"join", contracts.AudioStep{Op: contracts.AudioJoin, Files: []string{strings.ToUpper(id)}, CrossfadeMs: 2000},
+			contracts.AudioStep{Op: contracts.AudioJoin, Files: []string{id}, CrossfadeMs: 2000}},
+	}
+	for _, tc := range ok {
+		got, err := normalizeAudioStep(tc.in, dur)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %+v, %v; want %+v", tc.name, got, err, tc.want)
+		}
+	}
+	bad := []contracts.AudioStep{
+		{Op: contracts.AudioSpeed, Factor: 1},
+		{Op: contracts.AudioSpeed, Factor: 0.25},
+		{Op: contracts.AudioSpeed, Factor: 3},
+		{Op: contracts.AudioSpeed, Factor: 1.5, Mode: "chipmunk"},
+		{Op: contracts.AudioPitch},
+		{Op: contracts.AudioPitch, Semitones: 13},
+		{Op: contracts.AudioDenoise, Mode: "max"},
+		{Op: contracts.AudioSilence, MinSilenceMs: 100},
+		{Op: contracts.AudioSilence, MinSilenceMs: 500, KeepMs: 500},
+		{Op: contracts.AudioSilence, MinSilenceMs: 500, ThresholdDb: -10},
+		{Op: contracts.AudioJoin},
+		{Op: contracts.AudioJoin, Files: []string{"nope"}},
+		{Op: contracts.AudioJoin, Files: []string{id}, CrossfadeMs: 6000},
+		{Op: contracts.AudioJoin, Files: []string{id}, CrossfadeMs: 50},
+	}
+	for _, in := range bad {
+		if got, err := normalizeAudioStep(in, dur); err == nil {
+			t.Errorf("%+v: accepted as %+v", in, got)
+		}
+	}
+	// Slowed to half, two hours would be four.
+	if _, err := normalizeAudioStep(contracts.AudioStep{Op: contracts.AudioSpeed, Factor: 0.5}, contracts.MaxAudioDurationMs); err == nil {
+		t.Error("slowing past the length limit was accepted")
 	}
 }

@@ -115,6 +115,12 @@ func (s *SessionService) EditAudio(ctx context.Context, id uuid.UUID, in AudioEd
 	if step != nil {
 		steps = append(steps, *step)
 	}
+	// Every version is made from the original, so the files every join of
+	// the chain added are read again, in chain order.
+	inputs, err := s.joinInputs(ctx, steps)
+	if err != nil {
+		return SessionView{}, err
+	}
 
 	file, err := s.files.Get(ctx, session.FileID)
 	if err != nil {
@@ -157,10 +163,45 @@ func (s *SessionService) EditAudio(ctx context.Context, id uuid.UUID, in AudioEd
 	msg.InputKey = file.StorageKey
 	msg.AudioSteps = steps
 	msg.AudioEncode = &enc
+	msg.Inputs = inputs
 	if err := s.publish(ctx, locked, job, msg); err != nil {
 		return SessionView{}, err
 	}
 	return s.Get(ctx, contracts.KindAudio, id)
+}
+
+// joinInputs loads the files the join steps of a chain add, in order, and
+// checks that each one is an uploaded audio file.
+func (s *SessionService) joinInputs(ctx context.Context, steps []contracts.AudioStep) ([]contracts.Input, error) {
+	var files []domain.File
+	for _, step := range steps {
+		if step.Op != contracts.AudioJoin {
+			continue
+		}
+		for _, raw := range step.Files {
+			id, err := uuid.Parse(raw)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %q is not a file id", domain.ErrInvalidInput, raw)
+			}
+			file, err := s.files.Get(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			// A file the client has not reported uploading may have no
+			// object behind it at all, so it must not reach a worker.
+			if !file.IsUsable() {
+				return nil, fmt.Errorf("%w: file %s is %s, not ready", domain.ErrInvalidInput, file.ID, file.Status)
+			}
+			if file.Kind != contracts.KindAudio {
+				return nil, fmt.Errorf("%w: file %s is not an audio file", domain.ErrInvalidInput, file.ID)
+			}
+			files = append(files, file)
+		}
+	}
+	if len(files) == 0 {
+		return nil, nil
+	}
+	return inputsOf(files), nil
 }
 
 // chainTo is the versions from the original to the one with id, oldest

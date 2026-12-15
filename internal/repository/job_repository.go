@@ -141,6 +141,11 @@ func (r *JobRepository) ApplyResult(ctx context.Context, res contracts.JobResult
 		if res.AudioEncode != nil {
 			set["audio_encode"] = res.AudioEncode
 		}
+		// Only a step the worker measured comes back, and only the one this
+		// job added: every earlier one was stored measured when it succeeded.
+		if res.AudioStep != nil {
+			set["audio_step"] = res.AudioStep
+		}
 	}
 
 	var doc jobDocument

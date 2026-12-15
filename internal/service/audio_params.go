@@ -2,7 +2,10 @@ package service
 
 import (
 	"fmt"
+	"math"
 	"slices"
+
+	"github.com/google/uuid"
 
 	"github.com/alikilicw/filecosystem-be/internal/contracts"
 	"github.com/alikilicw/filecosystem-be/internal/domain"
@@ -62,6 +65,134 @@ func normalizeAudioStep(s contracts.AudioStep, durationMs int64) (contracts.Audi
 			}
 		}
 		out.StartMs, out.EndMs, out.Mode = start, end, mode
+	case contracts.AudioVolume:
+		switch s.Mode {
+		case contracts.VolumeGain, "":
+			gain := math.Round(s.GainDb*10) / 10
+			if math.IsNaN(gain) || math.Abs(gain) > contracts.MaxAudioGainDb {
+				return out, fmt.Errorf("gain_db must be between -%d and %d", contracts.MaxAudioGainDb, contracts.MaxAudioGainDb)
+			}
+			if gain == 0 {
+				return out, fmt.Errorf("a gain of 0 dB changes nothing")
+			}
+			out.Mode, out.GainDb = contracts.VolumeGain, gain
+		case contracts.VolumeNormalize:
+			target := s.TargetLufs
+			if target == 0 {
+				target = contracts.DefaultAudioLufs
+			}
+			target = math.Round(target)
+			if target < contracts.MinAudioLufs || target > contracts.MaxAudioLufs {
+				return out, fmt.Errorf("target_lufs must be between %d and %d", contracts.MinAudioLufs, contracts.MaxAudioLufs)
+			}
+			// The gain is the worker's to measure; whatever the client sent is
+			// dropped.
+			out.Mode, out.TargetLufs = contracts.VolumeNormalize, target
+		default:
+			return out, fmt.Errorf("mode must be %q or %q", contracts.VolumeGain, contracts.VolumeNormalize)
+		}
+	case contracts.AudioFade:
+		in, fadeOut := s.FadeInMs, s.FadeOutMs
+		if in < 0 || fadeOut < 0 || in > contracts.MaxAudioFadeMs || fadeOut > contracts.MaxAudioFadeMs {
+			return out, fmt.Errorf("a fade must be between 0 and %d ms", contracts.MaxAudioFadeMs)
+		}
+		if in == 0 && fadeOut == 0 {
+			return out, fmt.Errorf("fade in, fade out or both")
+		}
+		if (in > 0 && in < contracts.MinAudioClipMs) || (fadeOut > 0 && fadeOut < contracts.MinAudioClipMs) {
+			return out, fmt.Errorf("a fade must be at least %d ms", contracts.MinAudioClipMs)
+		}
+		if in+fadeOut > durationMs {
+			return out, fmt.Errorf("the fades are longer than the audio")
+		}
+		out.FadeInMs, out.FadeOutMs = in, fadeOut
+		if fadeOut > 0 {
+			// Where the fade out begins, in this version's timeline: the
+			// worker needs no length to place it.
+			out.StartMs = durationMs - fadeOut
+		}
+	case contracts.AudioSpeed:
+		mode := s.Mode
+		if mode == "" {
+			mode = contracts.SpeedTempo
+		}
+		if mode != contracts.SpeedTempo && mode != contracts.SpeedRate {
+			return out, fmt.Errorf("mode must be %q or %q", contracts.SpeedTempo, contracts.SpeedRate)
+		}
+		factor := math.Round(s.Factor*100) / 100
+		if math.IsNaN(factor) || factor < contracts.MinAudioSpeed || factor > contracts.MaxAudioSpeed {
+			return out, fmt.Errorf("factor must be between %g and %g", contracts.MinAudioSpeed, contracts.MaxAudioSpeed)
+		}
+		if factor == 1 {
+			return out, fmt.Errorf("a speed of 1x changes nothing")
+		}
+		if float64(durationMs)/factor > contracts.MaxAudioDurationMs {
+			return out, fmt.Errorf("slowed down that much the audio would be longer than %d minutes", contracts.MaxAudioDurationMs/60_000)
+		}
+		out.Mode, out.Factor = mode, factor
+	case contracts.AudioPitch:
+		if s.Semitones == 0 {
+			return out, fmt.Errorf("a shift of 0 semitones changes nothing")
+		}
+		if s.Semitones < -contracts.MaxAudioSemitones || s.Semitones > contracts.MaxAudioSemitones {
+			return out, fmt.Errorf("semitones must be between -%d and %d", contracts.MaxAudioSemitones, contracts.MaxAudioSemitones)
+		}
+		out.Semitones = s.Semitones
+	case contracts.AudioDenoise:
+		mode := s.Mode
+		if mode == "" {
+			mode = contracts.DenoiseMedium
+		}
+		if mode != contracts.DenoiseLight && mode != contracts.DenoiseMedium && mode != contracts.DenoiseStrong {
+			return out, fmt.Errorf("mode must be %q, %q or %q", contracts.DenoiseLight, contracts.DenoiseMedium, contracts.DenoiseStrong)
+		}
+		out.Mode = mode
+	case contracts.AudioSilence:
+		threshold := s.ThresholdDb
+		if threshold == 0 {
+			threshold = contracts.DefaultSilenceDb
+		}
+		threshold = math.Round(threshold)
+		if math.IsNaN(threshold) || threshold < contracts.MinSilenceDb || threshold > contracts.MaxSilenceDb {
+			return out, fmt.Errorf("threshold_db must be between %d and %d", contracts.MinSilenceDb, contracts.MaxSilenceDb)
+		}
+		if s.MinSilenceMs < contracts.MinSilenceMs || s.MinSilenceMs > contracts.MaxSilenceMs {
+			return out, fmt.Errorf("min_silence_ms must be between %d and %d", contracts.MinSilenceMs, contracts.MaxSilenceMs)
+		}
+		if s.KeepMs < 0 || s.KeepMs > contracts.MaxSilenceKeepMs {
+			return out, fmt.Errorf("keep_ms must be between 0 and %d", contracts.MaxSilenceKeepMs)
+		}
+		if s.KeepMs >= s.MinSilenceMs {
+			return out, fmt.Errorf("keeping %d ms of a pause of %d ms cuts nothing", s.KeepMs, s.MinSilenceMs)
+		}
+		out.ThresholdDb, out.MinSilenceMs, out.KeepMs = threshold, s.MinSilenceMs, s.KeepMs
+	case contracts.AudioJoin:
+		if len(s.Files) == 0 {
+			return out, fmt.Errorf("at least one file is required")
+		}
+		if len(s.Files) > contracts.MaxAudioJoinFiles {
+			return out, fmt.Errorf("at most %d files can be added at once", contracts.MaxAudioJoinFiles)
+		}
+		out.Files = make([]string, len(s.Files))
+		for i, raw := range s.Files {
+			id, err := uuid.Parse(raw)
+			if err != nil {
+				return out, fmt.Errorf("%q is not a file id", raw)
+			}
+			out.Files[i] = id.String()
+		}
+		if s.CrossfadeMs < 0 || s.CrossfadeMs > contracts.MaxAudioCrossfadeMs {
+			return out, fmt.Errorf("crossfade_ms must be between 0 and %d", contracts.MaxAudioCrossfadeMs)
+		}
+		if s.CrossfadeMs > 0 && s.CrossfadeMs < contracts.MinAudioClipMs {
+			return out, fmt.Errorf("a crossfade must be at least %d ms", contracts.MinAudioClipMs)
+		}
+		// The added files' lengths are the worker's to read; it shortens the
+		// crossfade into one too short for it.
+		if s.CrossfadeMs*2 > durationMs {
+			return out, fmt.Errorf("the crossfade is longer than half the audio")
+		}
+		out.CrossfadeMs = s.CrossfadeMs
 	default:
 		return out, fmt.Errorf("unknown op")
 	}
