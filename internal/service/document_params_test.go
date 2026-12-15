@@ -202,6 +202,7 @@ func TestDocumentStepPasswordIsNotStored(t *testing.T) {
 
 func TestNormalizeDocStepCropAndSign(t *testing.T) {
 	const id = "0d8e2f2c-5b8e-4d33-9a43-0d5d8a4a0c11"
+	const other = "7a1c9e40-2b6d-4f8a-9c3e-5d4b2a1f0e22"
 	box := func(x, y, w, h float64) *contracts.Box { return &contracts.Box{X: x, Y: y, W: w, H: h} }
 	nan := math.NaN()
 	cases := []struct {
@@ -241,6 +242,19 @@ func TestNormalizeDocStepCropAndSign(t *testing.T) {
 		{name: "sign nowhere", step: contracts.DocumentStep{Op: contracts.DocSign, Files: []string{id}}, wantErr: true},
 		{name: "sign on a missing page", step: contracts.DocumentStep{Op: contracts.DocSign, Files: []string{id}, Places: []contracts.Place{{Page: 4, Box: *box(0, 0, 0.1, 0.1)}}}, wantErr: true},
 		{name: "sign off the page", step: contracts.DocumentStep{Op: contracts.DocSign, Files: []string{id}, Places: []contracts.Place{{Page: 1, Box: *box(0.95, 0, 0.1, 0.1)}}}, wantErr: true},
+		{
+			name: "add image",
+			step: contracts.DocumentStep{Op: contracts.DocAddImage, Files: []string{id}, Places: []contracts.Place{{Page: 2, Box: *box(0.1, 0.1, 0.5, 0.4)}}},
+			want: contracts.DocumentStep{Op: contracts.DocAddImage, Files: []string{id}, Places: []contracts.Place{{Page: 2, Box: *box(0.1, 0.1, 0.5, 0.4)}}},
+		},
+		{
+			name: "add two images",
+			step: contracts.DocumentStep{Op: contracts.DocAddImage, Files: []string{id, other}, Places: []contracts.Place{{Page: 1, Box: *box(0, 0, 0.2, 0.2), Image: 1}, {Page: 1, Box: *box(0.5, 0.5, 0.2, 0.2)}}},
+			want: contracts.DocumentStep{Op: contracts.DocAddImage, Files: []string{id, other}, Places: []contracts.Place{{Page: 1, Box: *box(0, 0, 0.2, 0.2), Image: 1}, {Page: 1, Box: *box(0.5, 0.5, 0.2, 0.2)}}},
+		},
+		{name: "add image with a missing image", step: contracts.DocumentStep{Op: contracts.DocAddImage, Files: []string{id}, Places: []contracts.Place{{Page: 1, Box: *box(0, 0, 0.2, 0.2), Image: 1}}}, wantErr: true},
+		{name: "add image twice the same file", step: contracts.DocumentStep{Op: contracts.DocAddImage, Files: []string{id, id}, Places: []contracts.Place{{Page: 1, Box: *box(0, 0, 0.2, 0.2)}}}, wantErr: true},
+		{name: "add image nowhere", step: contracts.DocumentStep{Op: contracts.DocAddImage, Files: []string{id}}, wantErr: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -200,20 +200,34 @@ func normalizeDocStep(s contracts.DocumentStep, pageCount int) (contracts.Docume
 			return out, err
 		}
 
-	case contracts.DocSign:
-		if len(s.Files) != 1 {
-			return out, fmt.Errorf("exactly one signature image is required")
+	case contracts.DocSign, contracts.DocAddImage:
+		what := "the signature"
+		if s.Op == contracts.DocAddImage {
+			what = "the image"
 		}
-		id, err := uuid.Parse(s.Files[0])
-		if err != nil {
-			return out, fmt.Errorf("%q is not a file id", s.Files[0])
+		most := 1
+		if s.Op == contracts.DocAddImage {
+			most = contracts.MaxPlaceImages
 		}
-		out.Files = []string{id.String()}
+		if len(s.Files) == 0 || len(s.Files) > most {
+			return out, fmt.Errorf("between 1 and %d images are required", most)
+		}
+		out.Files = make([]string, len(s.Files))
+		for i, raw := range s.Files {
+			id, err := uuid.Parse(raw)
+			if err != nil {
+				return out, fmt.Errorf("%q is not a file id", raw)
+			}
+			if slices.Contains(out.Files[:i], id.String()) {
+				return out, fmt.Errorf("image %s is given twice", id)
+			}
+			out.Files[i] = id.String()
+		}
 		if len(s.Places) == 0 {
-			return out, fmt.Errorf("place the signature on at least one page")
+			return out, fmt.Errorf("place %s on at least one page", what)
 		}
 		if len(s.Places) > contracts.MaxPlaces {
-			return out, fmt.Errorf("the signature can be placed at most %d times", contracts.MaxPlaces)
+			return out, fmt.Errorf("%s can be placed at most %d times", what, contracts.MaxPlaces)
 		}
 		out.Places = make([]contracts.Place, len(s.Places))
 		for i, p := range s.Places {
@@ -222,9 +236,12 @@ func normalizeDocStep(s contracts.DocumentStep, pageCount int) (contracts.Docume
 			}
 			box, ok := cleanBox(p.Box, contracts.MinPlaceSide)
 			if !ok {
-				return out, fmt.Errorf("the signature on page %d must lie on the page", p.Page)
+				return out, fmt.Errorf("%s on page %d must lie on the page", what, p.Page)
 			}
-			out.Places[i] = contracts.Place{Page: p.Page, Box: box}
+			if p.Image < 0 || p.Image >= len(out.Files) {
+				return out, fmt.Errorf("%s on page %d has no image %d", what, p.Page, p.Image)
+			}
+			out.Places[i] = contracts.Place{Page: p.Page, Box: box, Image: p.Image}
 		}
 
 	case contracts.DocOCR:
