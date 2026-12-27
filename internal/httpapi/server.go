@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/alikilicw/filecosystem-be/internal/config"
+	"github.com/alikilicw/filecosystem-be/internal/contracts"
 	"github.com/alikilicw/filecosystem-be/internal/db"
 	"github.com/alikilicw/filecosystem-be/internal/queue"
 	"github.com/alikilicw/filecosystem-be/internal/service"
@@ -74,6 +75,7 @@ func (s *Server) Handler(ctx context.Context) http.Handler {
 		r.Route("/files", func(r chi.Router) {
 			r.Post("/", s.handleCreateUpload)
 			r.Post("/{fileID}/complete", s.handleCompleteUpload)
+			r.Delete("/{fileID}", s.handleDeleteFile)
 		})
 
 		// Each file family gets its own namespace so video and document
@@ -83,6 +85,7 @@ func (s *Server) Handler(ctx context.Context) http.Handler {
 		r.Route("/image/sessions", func(r chi.Router) {
 			r.Post("/", s.handleCreateSession)
 			r.Get("/{sessionID}", s.handleGetSession)
+			r.Delete("/{sessionID}", s.handleDelete(contracts.KindImage))
 			r.Post("/{sessionID}/edits", s.handleEditSession)
 			r.Post("/{sessionID}/undo", s.handleUndoSession)
 			r.Post("/{sessionID}/reset", s.handleResetSession)
@@ -94,6 +97,7 @@ func (s *Server) Handler(ctx context.Context) http.Handler {
 		r.Route("/document/sessions", func(r chi.Router) {
 			r.Post("/", s.handleCreateDocumentSession)
 			r.Get("/{sessionID}", s.handleGetDocumentSession)
+			r.Delete("/{sessionID}", s.handleDelete(contracts.KindDocument))
 			r.Post("/{sessionID}/edits", s.handleEditDocumentSession)
 			r.Post("/{sessionID}/undo", s.handleUndoDocumentSession)
 			r.Post("/{sessionID}/reset", s.handleResetDocumentSession)
@@ -105,6 +109,7 @@ func (s *Server) Handler(ctx context.Context) http.Handler {
 		r.Route("/audio/sessions", func(r chi.Router) {
 			r.Post("/", s.handleCreateAudioSession)
 			r.Get("/{sessionID}", s.handleGetAudioSession)
+			r.Delete("/{sessionID}", s.handleDelete(contracts.KindAudio))
 			r.Post("/{sessionID}/edits", s.handleEditAudioSession)
 			r.Post("/{sessionID}/undo", s.handleUndoAudioSession)
 			r.Post("/{sessionID}/reset", s.handleResetAudioSession)

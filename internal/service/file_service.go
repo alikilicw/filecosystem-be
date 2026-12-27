@@ -25,7 +25,7 @@ type FileService struct {
 	storage   *storage.Storage
 	log       *slog.Logger
 	maxSize   int64
-	ttl       time.Duration
+	expiry    *Expiry
 	uploadTTL time.Duration
 }
 
@@ -34,14 +34,15 @@ func NewFileService(
 	store *storage.Storage,
 	log *slog.Logger,
 	maxSize int64,
-	ttl, uploadTTL time.Duration,
+	expiry *Expiry,
+	uploadTTL time.Duration,
 ) *FileService {
 	return &FileService{
 		files:     files,
 		storage:   store,
 		log:       log,
 		maxSize:   maxSize,
-		ttl:       ttl,
+		expiry:    expiry,
 		uploadTTL: uploadTTL,
 	}
 }
@@ -102,7 +103,9 @@ func (s *FileService) CreateUpload(ctx context.Context, in CreateUploadInput) (d
 		Status:       contracts.FileStatusPending,
 		CreatedAt:    now,
 		UpdatedAt:    now,
-		ExpiresAt:    now.Add(s.ttl),
+		// Enough for the upload itself; the idle period starts when it is
+		// reported finished.
+		ExpiresAt: now.Add(2*s.uploadTTL + s.expiry.idle),
 	}
 	if err := s.files.Create(ctx, file); err != nil {
 		return domain.File{}, storage.PresignedUpload{}, err
@@ -125,6 +128,9 @@ func (s *FileService) CompleteUpload(ctx context.Context, id uuid.UUID) (domain.
 	if _, err := s.files.MarkReady(ctx, id); err != nil {
 		return domain.File{}, err
 	}
+	if err := s.expiry.Touch(ctx, []uuid.UUID{id}); err != nil {
+		return domain.File{}, err
+	}
 	return s.files.Get(ctx, id)
 }
 
@@ -132,41 +138,13 @@ func (s *FileService) Get(ctx context.Context, id uuid.UUID) (domain.File, error
 	return s.files.Get(ctx, id)
 }
 
-// PurgeExpired drops files past their TTL along with their derived results.
-func (s *FileService) PurgeExpired(ctx context.Context, limit int) (int, error) {
-	keys, err := s.files.DeleteExpired(ctx, limit)
+// Delete removes an upload no session has used yet, right away.
+func (s *FileService) Delete(ctx context.Context, id uuid.UUID) error {
+	file, err := s.files.Get(ctx, id)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return s.purge(ctx, keys), nil
-}
-
-// PurgeAbandoned collects what the handshake leaves behind: upload URLs nobody
-// used, and uploads nobody reported. One expired URL lifetime is the cutoff —
-// past that the client can no longer upload, so a file still pending never will
-// be claimed.
-func (s *FileService) PurgeAbandoned(ctx context.Context, limit int) (int, error) {
-	cutoff := time.Now().UTC().Add(-s.uploadTTL)
-	keys, err := s.files.DeleteAbandoned(ctx, cutoff, limit)
-	if err != nil {
-		return 0, err
-	}
-	return s.purge(ctx, keys), nil
-}
-
-// purge deletes objects best-effort. A key that was never uploaded against has
-// no object behind it, and S3 treats deleting a missing key as success, so both
-// cases fall out the same way.
-func (s *FileService) purge(ctx context.Context, keys []string) int {
-	removed := 0
-	for _, key := range keys {
-		if err := s.storage.Delete(ctx, key); err != nil {
-			s.log.Warn("failed to purge object", "key", key, "error", err)
-			continue
-		}
-		removed++
-	}
-	return removed
+	return s.expiry.DeleteNow(ctx, []repository.ExpiredFile{{ID: file.ID.String(), StorageKey: file.StorageKey}})
 }
 
 // storedAs is the content type and Content-Disposition an upload is stored

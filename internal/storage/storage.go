@@ -12,12 +12,19 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
 const (
 	bucketRetryDelay  = 2 * time.Second
 	bucketWaitTimeout = 60 * time.Second
 )
+
+// CacheControl is set on every stored object. Files are deleted soon and on
+// request, so a CDN must not keep serving copies of them: "private" tells it
+// not to store any, and the visitor's own browser may for a few minutes. The
+// workers set the same on what they store.
+const CacheControl = "private, max-age=300"
 
 // Storage wraps Amazon S3 (or any S3-compatible store when an endpoint is set).
 type Storage struct {
@@ -126,6 +133,47 @@ func (s *Storage) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+// DeletePrefix deletes every object whose key starts with prefix, which must
+// be a whole folder ("sessions/<id>/").
+func (s *Storage) DeletePrefix(ctx context.Context, prefix string) error {
+	if len(prefix) < 2 || !strings.HasSuffix(prefix, "/") {
+		return fmt.Errorf("delete prefix %q: not a folder", prefix)
+	}
+	pages := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
+		Bucket: aws.String(s.bucket),
+		Prefix: aws.String(prefix),
+	})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return fmt.Errorf("list objects %s: %w", prefix, err)
+		}
+		if len(page.Contents) == 0 {
+			continue
+		}
+		// A page holds at most 1000 keys, which is also the most one
+		// DeleteObjects call takes.
+		ids := make([]types.ObjectIdentifier, len(page.Contents))
+		for i, o := range page.Contents {
+			ids[i] = types.ObjectIdentifier{Key: o.Key}
+		}
+		out, err := s.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+			Bucket: aws.String(s.bucket),
+			Delete: &types.Delete{Objects: ids, Quiet: aws.Bool(true)},
+		})
+		if err != nil {
+			return fmt.Errorf("delete objects %s: %w", prefix, err)
+		}
+		// The call succeeds even when single objects could not be deleted.
+		if len(out.Errors) > 0 {
+			first := out.Errors[0]
+			return fmt.Errorf("delete objects %s: %d failed, first %s: %s",
+				prefix, len(out.Errors), aws.ToString(first.Key), aws.ToString(first.Message))
+		}
+	}
+	return nil
+}
+
 // PresignPost issues an upload ticket for exactly one object. The signed policy
 // pins the key, the content type and the exact size in bytes, and S3 enforces
 // all three: a client cannot redirect the upload, store an unaccepted type, or
@@ -143,6 +191,7 @@ func (s *Storage) PresignPost(ctx context.Context, key, contentType, disposition
 		o.Expires = ttl
 		o.Conditions = []any{
 			map[string]string{"Content-Type": contentType},
+			map[string]string{"Cache-Control": CacheControl},
 			[]any{"content-length-range", size, size},
 		}
 		if disposition != "" {
@@ -153,12 +202,13 @@ func (s *Storage) PresignPost(ctx context.Context, key, contentType, disposition
 		return PresignedUpload{}, fmt.Errorf("presign post %s: %w", key, err)
 	}
 
-	// The policy requires a Content-Type field, so hand it out with the rest.
-	fields := make(map[string]string, len(req.Values)+1)
+	// The policy requires these fields, so hand them out with the rest.
+	fields := make(map[string]string, len(req.Values)+2)
 	for k, v := range req.Values {
 		fields[k] = v
 	}
 	fields["Content-Type"] = contentType
+	fields["Cache-Control"] = CacheControl
 	if disposition != "" {
 		fields["Content-Disposition"] = disposition
 	}

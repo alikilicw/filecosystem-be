@@ -9,12 +9,15 @@ import (
 )
 
 type Config struct {
-	Env             string
-	HTTPAddr        string
-	AllowedOrigins  string
-	PublicBaseURL   string
-	MaxUploadBytes  int64
-	FileTTL         time.Duration
+	Env            string
+	HTTPAddr       string
+	AllowedOrigins string
+	PublicBaseURL  string
+	MaxUploadBytes int64
+	// FileIdleTTL is how long a file is kept after its last edit, and
+	// FileMaxAge the longest it is kept however much it is edited.
+	FileIdleTTL     time.Duration
+	FileMaxAge      time.Duration
 	UploadTTL       time.Duration
 	ShutdownTimeout time.Duration
 
@@ -63,9 +66,10 @@ func Load() (Config, error) {
 		AllowedOrigins: env("ALLOWED_ORIGINS", "http://localhost:3000"),
 		PublicBaseURL:  env("PUBLIC_BASE_URL", "http://localhost:8080"),
 		MaxUploadBytes: envInt64("MAX_UPLOAD_BYTES", 50<<20),
-		FileTTL:        envDuration("FILE_TTL", 24*time.Hour),
-		// How long a presigned upload ticket stays valid, and therefore how
-		// long an upload that never completed is kept before being swept.
+		FileIdleTTL:    envDuration("FILE_IDLE_TTL", time.Hour),
+		FileMaxAge:     envDuration("FILE_MAX_AGE", 24*time.Hour),
+		// How long a presigned upload ticket stays valid. An upload that never
+		// completed is swept after twice that.
 		UploadTTL:         envDuration("UPLOAD_TTL", 15*time.Minute),
 		ShutdownTimeout:   envDuration("SHUTDOWN_TIMEOUT", 15*time.Second),
 		TrustProxyHeaders: envBool("TRUST_PROXY_HEADERS", true),

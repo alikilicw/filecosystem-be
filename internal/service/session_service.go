@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -67,6 +68,7 @@ type SessionService struct {
 	jobs     *repository.JobRepository
 	queue    *queue.Client
 	storage  *storage.Storage
+	expiry   *Expiry
 	log      *slog.Logger
 }
 
@@ -76,9 +78,10 @@ func NewSessionService(
 	jobs *repository.JobRepository,
 	q *queue.Client,
 	store *storage.Storage,
+	expiry *Expiry,
 	log *slog.Logger,
 ) *SessionService {
-	return &SessionService{files: files, sessions: sessions, jobs: jobs, queue: q, storage: store, log: log}
+	return &SessionService{files: files, sessions: sessions, jobs: jobs, queue: q, storage: store, expiry: expiry, log: log}
 }
 
 // EditInput is one operation: at most one step, and any change to how the
@@ -109,6 +112,7 @@ func (s *SessionService) Create(ctx context.Context, fileID uuid.UUID) (SessionV
 		ID:            uuid.New(),
 		Kind:          contracts.KindImage,
 		FileID:        file.ID,
+		FileIDs:       []uuid.UUID{file.ID},
 		NextSeq:       1,
 		LockExpiresAt: now.Add(lockTTL),
 		CreatedAt:     now,
@@ -127,6 +131,9 @@ func (s *SessionService) Create(ctx context.Context, fileID uuid.UUID) (SessionV
 	}
 	session.SourceID, session.HeadID, session.LockJobID = job.ID, job.ID, job.ID
 
+	if err := s.expiry.Touch(ctx, session.Uploads()); err != nil {
+		return SessionView{}, err
+	}
 	if err := s.jobs.Create(ctx, job); err != nil {
 		return SessionView{}, err
 	}
@@ -191,6 +198,9 @@ func (s *SessionService) Edit(ctx context.Context, id uuid.UUID, in EditInput) (
 		// Undo or another edit moved the head between the read and the lock.
 		s.release(ctx, id, jobID, "")
 		return SessionView{}, domain.ErrBusy
+	}
+	if err := s.extend(ctx, locked, jobID, nil); err != nil {
+		return SessionView{}, err
 	}
 
 	now := time.Now().UTC()
@@ -264,6 +274,9 @@ func (s *SessionService) moveHead(ctx context.Context, kind contracts.Kind, id u
 	if err := s.sessions.MoveHead(ctx, id, head.ID, to); err != nil {
 		return SessionView{}, err
 	}
+	if err := s.expiry.Touch(ctx, session.Uploads()); err != nil {
+		return SessionView{}, err
+	}
 	return s.Get(ctx, kind, id)
 }
 
@@ -288,8 +301,11 @@ func (s *SessionService) DownloadURL(ctx context.Context, kind contracts.Kind, i
 // version becomes the head, a failure leaves the head where it was.
 func (s *SessionService) ApplyResult(ctx context.Context, res contracts.JobResult) error {
 	job, ok, err := s.jobs.ApplyResult(ctx, res)
-	if err != nil || !ok {
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return s.discardIfDeleted(ctx, res)
 	}
 	succeeded := res.Status == contracts.StatusSucceeded
 	reason := ""
@@ -297,10 +313,75 @@ func (s *SessionService) ApplyResult(ctx context.Context, res contracts.JobResul
 		reason = failedMessage(job.Kind, res.Code)
 		s.log.Warn("job failed", "kind", job.Kind, "job_id", job.ID, "session_id", job.SessionID, "error", res.Error)
 	}
-	if _, err := s.sessions.Finish(ctx, job.SessionID, job.ID, succeeded, reason); err != nil {
+	finished, err := s.sessions.Finish(ctx, job.SessionID, job.ID, succeeded, reason)
+	if err != nil || finished {
 		return err
 	}
+	// Usually the lock lapsed. If the session was deleted while this job was
+	// being queued, though, nothing else will ever clean up after it.
+	if _, err := s.sessions.Get(ctx, job.SessionID); !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	if err := s.expiry.deleteSessionObjects(ctx, job.SessionID.String()); err != nil {
+		return err
+	}
+	return s.jobs.DeleteBySession(ctx, job.SessionID)
+}
+
+// discardIfDeleted handles a result no running job is waiting for. That is
+// either a message delivered twice, which changes nothing, or a worker that
+// finished after its file was deleted, whose objects have to go too.
+func (s *SessionService) discardIfDeleted(ctx context.Context, res contracts.JobResult) error {
+	id, err := uuid.Parse(res.JobID)
+	if err != nil {
+		return fmt.Errorf("parse job id %q: %w", res.JobID, err)
+	}
+	if _, err := s.jobs.Get(ctx, id); !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	for _, key := range []string{res.ResultKey, res.IntermediateKey, res.PreviewKey} {
+		if session := sessionOfKey(key); session != "" {
+			return s.expiry.deleteSessionObjects(ctx, session)
+		}
+	}
 	return nil
+}
+
+// Delete removes a session at once: every upload it used and everything made
+// from them. It works while an operation runs; what that still produces is
+// discarded when the worker reports it.
+func (s *SessionService) Delete(ctx context.Context, kind contracts.Kind, id uuid.UUID) error {
+	session, err := s.load(ctx, kind, id)
+	if err != nil {
+		return err
+	}
+	var files []repository.ExpiredFile
+	for _, fileID := range session.Uploads() {
+		file, err := s.files.Get(ctx, fileID)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue // expired already, and the sweep has it
+		}
+		if err != nil {
+			return err
+		}
+		files = append(files, repository.ExpiredFile{ID: file.ID.String(), StorageKey: file.StorageKey})
+	}
+	return s.expiry.DeleteNow(ctx, files)
+}
+
+// extend restarts the idle period for an edit that holds the session's lock,
+// and ties the uploads the edit adds to the session. When the session has
+// expired the lock is released and ErrNotFound returned.
+func (s *SessionService) extend(ctx context.Context, session domain.Session, jobID uuid.UUID, added []uuid.UUID) error {
+	err := s.sessions.AddFiles(ctx, session.ID, added)
+	if err == nil {
+		session.FileIDs = append(session.FileIDs, added...)
+		err = s.expiry.Touch(ctx, session.Uploads())
+	}
+	if err != nil {
+		s.release(ctx, session.ID, jobID, "")
+	}
+	return err
 }
 
 func (s *SessionService) message(file domain.File, session domain.Session, job domain.Job) contracts.JobMessage {
@@ -314,7 +395,7 @@ func (s *SessionService) message(file domain.File, session domain.Session, job d
 		SourceKey:    file.StorageKey,
 		SourceName:   file.OriginalName,
 		SourceMime:   file.MimeType,
-		OutputPrefix: fmt.Sprintf("sessions/%s/%s/", session.ID, job.ID),
+		OutputPrefix: fmt.Sprintf(sessionsPrefix+"%s/%s/", session.ID, job.ID),
 		CreatedAt:    job.CreatedAt,
 	}
 }
@@ -337,7 +418,8 @@ func (s *SessionService) publish(ctx context.Context, session domain.Session, jo
 }
 
 // load reads a session of the given family. A session of another family is
-// reported as not found, so an image route can never act on a document.
+// reported as not found, so an image route can never act on a document, and
+// so is one whose file has expired but is not deleted yet.
 func (s *SessionService) load(ctx context.Context, kind contracts.Kind, id uuid.UUID) (domain.Session, error) {
 	session, err := s.sessions.Get(ctx, id)
 	if err != nil {
@@ -345,6 +427,9 @@ func (s *SessionService) load(ctx context.Context, kind contracts.Kind, id uuid.
 	}
 	if session.Kind != kind {
 		return domain.Session{}, domain.ErrNotFound
+	}
+	if _, err := s.files.Get(ctx, session.FileID); err != nil {
+		return domain.Session{}, err
 	}
 	return session, nil
 }

@@ -21,6 +21,7 @@ type sessionDocument struct {
 	// all images.
 	Kind          contracts.Kind `bson:"kind,omitempty"`
 	FileID        string         `bson:"file_id"`
+	FileIDs       []string       `bson:"file_ids,omitempty"`
 	SourceID      string         `bson:"source_id"`
 	HeadID        string         `bson:"head_id"`
 	NextSeq       int            `bson:"next_seq"`
@@ -107,6 +108,22 @@ func (r *SessionRepository) Acquire(ctx context.Context, id, jobID uuid.UUID, tt
 	return fromSessionDocument(doc)
 }
 
+// AddFiles records uploads an edit brought into the session, so they live and
+// are deleted with it.
+func (r *SessionRepository) AddFiles(ctx context.Context, id uuid.UUID, files []uuid.UUID) error {
+	if len(files) == 0 {
+		return nil
+	}
+	_, err := r.sessions.UpdateOne(ctx,
+		bson.M{"_id": id.String()},
+		bson.M{"$addToSet": bson.M{"file_ids": bson.M{"$each": idStrings(files)}}},
+	)
+	if err != nil {
+		return fmt.Errorf("add session files: %w", err)
+	}
+	return nil
+}
+
 // Finish releases the lock jobID holds. A succeeded job becomes the head; a
 // failed one leaves the head where it was and records why. It does nothing
 // when jobID no longer holds the lock (it lapsed and someone else took it).
@@ -162,6 +179,7 @@ func toSessionDocument(s domain.Session) sessionDocument {
 		ID:            s.ID.String(),
 		Kind:          s.Kind,
 		FileID:        s.FileID.String(),
+		FileIDs:       idStrings(s.FileIDs),
 		SourceID:      s.SourceID.String(),
 		HeadID:        s.HeadID.String(),
 		NextSeq:       s.NextSeq,
@@ -204,6 +222,13 @@ func fromSessionDocument(doc sessionDocument) (domain.Session, error) {
 	}
 	if s.FileID, err = parse("file id", doc.FileID); err != nil {
 		return s, err
+	}
+	for _, raw := range doc.FileIDs {
+		id, err := parse("file id", raw)
+		if err != nil {
+			return s, err
+		}
+		s.FileIDs = append(s.FileIDs, id)
 	}
 	if s.SourceID, err = parse("source id", doc.SourceID); err != nil {
 		return s, err

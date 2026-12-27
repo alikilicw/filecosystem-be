@@ -86,6 +86,34 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"file": file})
 }
 
+// handleDeleteFile removes an upload that no session uses yet.
+func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUID(w, chi.URLParam(r, "fileID"), "file_id")
+	if !ok {
+		return
+	}
+	if err := s.files.Delete(r.Context(), id); err != nil {
+		writeServiceError(w, s.log, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleDelete removes a session of the given family with all its files.
+func (s *Server) handleDelete(kind contracts.Kind) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := parseUUID(w, chi.URLParam(r, "sessionID"), "session_id")
+		if !ok {
+			return
+		}
+		if err := s.sessions.Delete(r.Context(), kind, id); err != nil {
+			writeServiceError(w, s.log, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 type createSessionRequest struct {
 	FileID string `json:"file_id"`
 }

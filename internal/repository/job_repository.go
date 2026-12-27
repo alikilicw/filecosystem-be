@@ -98,6 +98,14 @@ func (r *JobRepository) ListBySession(ctx context.Context, sessionID uuid.UUID) 
 	return out, cursor.Err()
 }
 
+// DeleteBySession drops every version of a session.
+func (r *JobRepository) DeleteBySession(ctx context.Context, sessionID uuid.UUID) error {
+	if _, err := r.jobs.DeleteMany(ctx, bson.M{"session_id": sessionID.String()}); err != nil {
+		return fmt.Errorf("delete session jobs: %w", err)
+	}
+	return nil
+}
+
 // ApplyResult writes the terminal state reported by a worker and returns the
 // updated job. ok is false when the job had already finished, so a
 // redelivered message changes nothing.

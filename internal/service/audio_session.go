@@ -33,6 +33,7 @@ func (s *SessionService) CreateAudio(ctx context.Context, fileID uuid.UUID) (Ses
 		ID:            uuid.New(),
 		Kind:          contracts.KindAudio,
 		FileID:        file.ID,
+		FileIDs:       []uuid.UUID{file.ID},
 		NextSeq:       1,
 		LockExpiresAt: now.Add(lockTTL),
 		CreatedAt:     now,
@@ -51,6 +52,9 @@ func (s *SessionService) CreateAudio(ctx context.Context, fileID uuid.UUID) (Ses
 	}
 	session.SourceID, session.HeadID, session.LockJobID = job.ID, job.ID, job.ID
 
+	if err := s.expiry.Touch(ctx, session.Uploads()); err != nil {
+		return SessionView{}, err
+	}
 	if err := s.jobs.Create(ctx, job); err != nil {
 		return SessionView{}, err
 	}
@@ -106,6 +110,7 @@ func (s *SessionService) EditAudio(ctx context.Context, id uuid.UUID, in AudioEd
 		return SessionView{}, fmt.Errorf("%w: nothing to change", domain.ErrInvalidInput)
 	}
 
+	var added []uuid.UUID
 	steps := make([]contracts.AudioStep, 0, len(chain))
 	for _, j := range chain {
 		if j.AudioStep != nil {
@@ -114,6 +119,13 @@ func (s *SessionService) EditAudio(ctx context.Context, id uuid.UUID, in AudioEd
 	}
 	if step != nil {
 		steps = append(steps, *step)
+		if step.Op == contracts.AudioJoin {
+			for _, raw := range step.Files {
+				if id, err := uuid.Parse(raw); err == nil { // joinInputs reports a bad one
+					added = append(added, id)
+				}
+			}
+		}
 	}
 	// Every version is made from the original, so the files every join of
 	// the chain added are read again, in chain order.
@@ -136,6 +148,9 @@ func (s *SessionService) EditAudio(ctx context.Context, id uuid.UUID, in AudioEd
 		// Undo or another edit moved the head between the read and the lock.
 		s.release(ctx, id, jobID, "")
 		return SessionView{}, domain.ErrBusy
+	}
+	if err := s.extend(ctx, locked, jobID, added); err != nil {
+		return SessionView{}, err
 	}
 
 	now := time.Now().UTC()

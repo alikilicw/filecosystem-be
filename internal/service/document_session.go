@@ -37,6 +37,7 @@ func (s *SessionService) CreateDocument(ctx context.Context, fileIDs []uuid.UUID
 		ID:            uuid.New(),
 		Kind:          contracts.KindDocument,
 		FileID:        first.ID,
+		FileIDs:       fileIDs,
 		NextSeq:       1,
 		LockExpiresAt: now.Add(lockTTL),
 		CreatedAt:     now,
@@ -55,6 +56,9 @@ func (s *SessionService) CreateDocument(ctx context.Context, fileIDs []uuid.UUID
 	}
 	session.SourceID, session.HeadID, session.LockJobID = job.ID, job.ID, job.ID
 
+	if err := s.expiry.Touch(ctx, session.Uploads()); err != nil {
+		return SessionView{}, err
+	}
 	if err := s.jobs.Create(ctx, job); err != nil {
 		return SessionView{}, err
 	}
@@ -98,7 +102,10 @@ func (s *SessionService) EditDocument(ctx context.Context, id uuid.UUID, step co
 		return SessionView{}, fmt.Errorf("%w: %s: %v", domain.ErrInvalidInput, step.Op, err)
 	}
 
-	var inputs []contracts.Input
+	var (
+		inputs []contracts.Input
+		added  []uuid.UUID
+	)
 	if clean.Op == contracts.DocInsert || clean.Op == contracts.DocSign || clean.Op == contracts.DocAddImage {
 		ids := make([]uuid.UUID, len(clean.Files))
 		for i, raw := range clean.Files {
@@ -118,6 +125,7 @@ func (s *SessionService) EditDocument(ctx context.Context, id uuid.UUID, step co
 			}
 		}
 		inputs = inputsOf(files)
+		added = ids
 	}
 
 	file, err := s.files.Get(ctx, session.FileID)
@@ -134,6 +142,9 @@ func (s *SessionService) EditDocument(ctx context.Context, id uuid.UUID, step co
 		// Undo or another edit moved the head between the read and the lock.
 		s.release(ctx, id, jobID, "")
 		return SessionView{}, domain.ErrBusy
+	}
+	if err := s.extend(ctx, locked, jobID, added); err != nil {
+		return SessionView{}, err
 	}
 
 	now := time.Now().UTC()

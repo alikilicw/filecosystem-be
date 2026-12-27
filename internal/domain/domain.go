@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/alikilicw/filecosystem-be/internal/contracts"
@@ -46,7 +47,11 @@ type Session struct {
 	Kind contracts.Kind
 	// FileID is the upload the session was opened from; a document opened
 	// from several files keeps the first, and the session lives as long as it.
-	FileID   uuid.UUID
+	FileID uuid.UUID
+	// FileIDs are all the uploads the session has used, FileID included:
+	// the files it was opened from and those its edits added. An edit keeps
+	// every one of them alive, and deleting the session deletes them all.
+	FileIDs  []uuid.UUID
 	SourceID uuid.UUID
 	HeadID   uuid.UUID
 	// NextSeq is the number the next version gets.
@@ -59,6 +64,17 @@ type Session struct {
 	LastError string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// Uploads is every upload the session uses, FileID first.
+func (s Session) Uploads() []uuid.UUID {
+	out := []uuid.UUID{s.FileID}
+	for _, id := range s.FileIDs {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // Locked reports whether an operation is running at now.

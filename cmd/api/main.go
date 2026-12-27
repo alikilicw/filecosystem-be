@@ -21,8 +21,7 @@ import (
 )
 
 const (
-	cleanupInterval  = 15 * time.Minute
-	cleanupBatchSize = 200
+	cleanupInterval = time.Minute
 )
 
 func main() {
@@ -67,17 +66,19 @@ func run(log *slog.Logger) error {
 	jobRepo := repository.NewJobRepository(mongo)
 	sessionRepo := repository.NewSessionRepository(mongo)
 
+	expiry := service.NewExpiry(fileRepo, store, log, cfg.FileIdleTTL, cfg.FileMaxAge, cfg.UploadTTL)
+
 	broker := queue.New(cfg.RabbitURL, log)
-	sessionService := service.NewSessionService(fileRepo, sessionRepo, jobRepo, broker, store, log)
+	sessionService := service.NewSessionService(fileRepo, sessionRepo, jobRepo, broker, store, expiry, log)
 	broker.RegisterConsumer(contracts.QueueJobResults, 16, 4, service.NewResultConsumer(sessionService, log).Handle)
 	if err := broker.Start(ctx); err != nil {
 		return err
 	}
 	defer broker.Close()
 
-	fileService := service.NewFileService(fileRepo, store, log, cfg.MaxUploadBytes, cfg.FileTTL, cfg.UploadTTL)
+	fileService := service.NewFileService(fileRepo, store, log, cfg.MaxUploadBytes, expiry, cfg.UploadTTL)
 
-	go runCleanup(ctx, fileService, log)
+	go runCleanup(ctx, expiry, log)
 
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -107,29 +108,26 @@ func run(log *slog.Logger) error {
 	return server.Shutdown(shutdownCtx)
 }
 
-// runCleanup keeps the object store from growing without bound. Two things
-// accumulate: files that lived out their TTL along with the results derived from
-// them, and uploads the direct-to-S3 handshake never finished.
-func runCleanup(ctx context.Context, files *service.FileService, log *slog.Logger) {
+// runCleanup deletes files whose time is up, along with everything made from
+// them, and uploads the direct-to-S3 handshake never finished. It starts with
+// a sweep, for whatever expired while the API was down.
+func runCleanup(ctx context.Context, expiry *service.Expiry, log *slog.Logger) {
 	ticker := time.NewTicker(cleanupInterval)
 	defer ticker.Stop()
 
 	for {
+		deleted, err := expiry.Sweep(ctx)
+		if err != nil && ctx.Err() == nil {
+			log.Error("expiry cleanup failed", "error", err)
+		}
+		if deleted > 0 {
+			log.Info("expired files deleted", "count", deleted)
+		}
+
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if removed, err := files.PurgeExpired(ctx, cleanupBatchSize); err != nil {
-				log.Error("expiry cleanup failed", "error", err)
-			} else if removed > 0 {
-				log.Info("expired objects removed", "count", removed)
-			}
-
-			if removed, err := files.PurgeAbandoned(ctx, cleanupBatchSize); err != nil {
-				log.Error("abandoned upload cleanup failed", "error", err)
-			} else if removed > 0 {
-				log.Info("abandoned uploads removed", "count", removed)
-			}
 		}
 	}
 }

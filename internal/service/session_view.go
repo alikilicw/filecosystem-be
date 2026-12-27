@@ -70,6 +70,10 @@ type SessionView struct {
 	Edited       bool          `json:"edited"`
 	VersionsLeft int           `json:"versions_left"`
 	Original     OriginalView  `json:"original"`
+	// ExpiresIn is how many seconds are left until the session is deleted,
+	// if nothing is edited. A duration rather than a time, so a client whose
+	// clock is wrong still gets it right.
+	ExpiresIn int64 `json:"expires_in"`
 }
 
 type OriginalView struct {
@@ -109,6 +113,7 @@ func (s *SessionService) Get(ctx context.Context, kind contracts.Kind, id uuid.U
 			SizeBytes: file.SizeBytes,
 			MimeType:  file.MimeType,
 		},
+		ExpiresIn: max(0, int64(time.Until(file.ExpiresAt).Seconds())),
 	}
 
 	now := time.Now()

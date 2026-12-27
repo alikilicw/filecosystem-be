@@ -92,7 +92,27 @@ enforced by S3, but the content is not inspected, so a mislabelled upload is
 only caught when a worker fails to decode it and the job comes back `failed`.
 
 Upload URLs nobody used, and uploads nobody reported, are swept together with
-their objects one `UPLOAD_TTL` after they last changed.
+their objects after twice `UPLOAD_TTL`: S3 checks the ticket when an upload
+starts, so one that began in time may still be running when it lapses.
+
+## Deletion
+
+A file is deleted `FILE_IDLE_TTL` (1h) after the last edit of its session, and
+`FILE_MAX_AGE` (24h) after upload at the latest. Creating a session, editing,
+undo and reset restart the hour; reading and downloading do not. Every file a
+session uses, including those an edit added, is kept and deleted with it.
+
+- An expired file is gone from the API at once: every route answers 404.
+- A sweep runs at startup and every minute, and deletes all that has expired:
+  the jobs and sessions, then every object under `sessions/<id>/`, then the
+  upload, and the file's record last. If anything fails the record stays, and
+  the next sweep tries again.
+- A worker that finishes after its file was deleted has its output discarded.
+- Objects are stored with `Cache-Control: private`, so CloudFront keeps no copies
+  beyond its cache policy's minimum TTL. Keep that minimum at 0 or 1 second.
+
+The bucket needs `s3:ListBucket`, `s3:PutObject`, `s3:GetObject` and
+`s3:DeleteObject`.
 
 ## HTTP API
 
@@ -102,6 +122,8 @@ their objects one `UPLOAD_TTL` after they last changed.
 | GET    | `/readyz`                        | Readiness, including MongoDB and broker           |
 | POST   | `/api/v1/files`                  | Reserve a file and get a presigned upload URL     |
 | POST   | `/api/v1/files/{id}/complete`    | Report the upload finished, making the file ready |
+| DELETE | `/api/v1/files/{id}`             | Delete an upload no session uses yet              |
+| DELETE | `/api/v1/{family}/sessions/{id}` | Delete a session, its uploads and its results     |
 | POST   | `/api/v1/image/jobs`             | Queue a pipeline job on an uploaded image         |
 | GET    | `/api/v1/jobs/{id}`              | Job status plus signed result URLs                |
 | GET    | `/api/v1/jobs/{id}/download`     | Redirect to the signed result URL                 |
