@@ -36,6 +36,7 @@ func TestStepRejectsBadValues(t *testing.T) {
 	cases := map[string]contracts.ImageStep{
 		"resize without height": {Op: contracts.StepResize, Width: 10},
 		"resize too large":      {Op: contracts.StepResize, Width: 20000, Height: 10},
+		"resize too many px":    {Op: contracts.StepResize, Width: 16000, Height: 16000},
 		"crop negative":         {Op: contracts.StepCrop, X: -1, Width: 10, Height: 10},
 		"crop empty":            {Op: contracts.StepCrop, Width: 0, Height: 10},
 		"rotate too far":        {Op: contracts.StepRotate, Degrees: 720},

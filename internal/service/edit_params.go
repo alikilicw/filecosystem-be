@@ -36,6 +36,9 @@ func normalizeStep(s contracts.ImageStep) (contracts.ImageStep, error) {
 		if s.Width > maxSide || s.Height > maxSide {
 			return out, fmt.Errorf("sides may not exceed %d px", maxSide)
 		}
+		if s.Width*s.Height > contracts.MaxImagePixels {
+			return out, fmt.Errorf("an image may have at most %d megapixels", contracts.MaxImagePixels/1_000_000)
+		}
 		out.Width, out.Height = s.Width, s.Height
 
 	case contracts.StepCrop:
