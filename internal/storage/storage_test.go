@@ -25,7 +25,7 @@ func TestPresignPostPinsKeyTypeAndSize(t *testing.T) {
 		contentType = "image/png"
 		size        = int64(12345)
 	)
-	up, err := s.PresignPost(context.Background(), key, contentType, size, 15*time.Minute)
+	up, err := s.PresignPost(context.Background(), key, contentType, "", size, 15*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +82,26 @@ func TestPresignPostPinsKeyTypeAndSize(t *testing.T) {
 	}
 	if !gotKey {
 		t.Errorf("policy does not pin key: %s", raw)
+	}
+}
+
+func TestPresignPostPinsDisposition(t *testing.T) {
+	s := New(config.S3Config{Region: "eu-central-1", Bucket: "test-bucket", AccessKey: "AKIDEXAMPLE", SecretKey: "secret"})
+	up, err := s.PresignPost(context.Background(), "uploads/abc/page.html", "application/octet-stream", "attachment", 10, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up.Fields["Content-Disposition"] != "attachment" {
+		t.Errorf("fields = %v", up.Fields)
+	}
+	policy, err := base64.StdEncoding.DecodeString(up.Fields["policy"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`{"Content-Disposition":"attachment"}`, `{"Content-Type":"application/octet-stream"}`} {
+		if !strings.Contains(string(policy), want) {
+			t.Errorf("policy does not pin %s: %s", want, policy)
+		}
 	}
 }
 

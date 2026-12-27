@@ -78,15 +78,16 @@ func (s *FileService) CreateUpload(ctx context.Context, in CreateUploadInput) (d
 	name := sanitizeName(in.Filename, ext)
 	key := fmt.Sprintf("uploads/%s/%s", id, name)
 
-	// The content type is pinned into the signature, so it has to be the
-	// normalised form the object will actually be stored with.
+	// The recorded type is the normalised form of the file's own; the object may
+	// be stored under a safer one (see storedAs).
 	contentType := canonicalMime(in.ContentType)
+	storedType, disposition := storedAs(contentType)
 
 	// Presigning is local arithmetic, so doing it before the insert means a
 	// failure here leaves nothing behind to clean up. The policy pins the
 	// declared size, so S3 rejects any body that is not exactly that long and
 	// the recorded SizeBytes matches what is stored.
-	upload, err := s.storage.PresignPost(ctx, key, contentType, in.SizeBytes, s.uploadTTL)
+	upload, err := s.storage.PresignPost(ctx, key, storedType, disposition, in.SizeBytes, s.uploadTTL)
 	if err != nil {
 		return domain.File{}, storage.PresignedUpload{}, err
 	}
@@ -166,6 +167,18 @@ func (s *FileService) purge(ctx context.Context, keys []string) int {
 		removed++
 	}
 	return removed
+}
+
+// storedAs is the content type and Content-Disposition an upload is stored
+// with. A web page keeps neither its type nor the right to open: the uploader
+// can work out the object's CDN link, and served as text/html it would let
+// anyone publish a page on our domain. The worker goes by the type recorded in
+// the database, so the conversion to PDF does not notice.
+func storedAs(contentType string) (storedType, disposition string) {
+	if contentType == "text/html" {
+		return "application/octet-stream", "attachment"
+	}
+	return contentType, ""
 }
 
 // canonicalMime strips parameters and folds case so the stored content type

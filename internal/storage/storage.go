@@ -130,11 +130,12 @@ func (s *Storage) Delete(ctx context.Context, key string) error {
 // pins the key, the content type and the exact size in bytes, and S3 enforces
 // all three: a client cannot redirect the upload, store an unaccepted type, or
 // send more (or fewer) bytes than it declared. A presigned PUT cannot limit
-// the size, which is why uploads use POST.
+// the size, which is why uploads use POST. A non-empty disposition is pinned
+// too, as the object's Content-Disposition.
 //
 // The ticket can be reused until it expires, but only to overwrite the same
 // key with a body of the same size.
-func (s *Storage) PresignPost(ctx context.Context, key, contentType string, size int64, ttl time.Duration) (PresignedUpload, error) {
+func (s *Storage) PresignPost(ctx context.Context, key, contentType, disposition string, size int64, ttl time.Duration) (PresignedUpload, error) {
 	req, err := s.presign.PresignPostObject(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
@@ -143,6 +144,9 @@ func (s *Storage) PresignPost(ctx context.Context, key, contentType string, size
 		o.Conditions = []any{
 			map[string]string{"Content-Type": contentType},
 			[]any{"content-length-range", size, size},
+		}
+		if disposition != "" {
+			o.Conditions = append(o.Conditions, map[string]string{"Content-Disposition": disposition})
 		}
 	})
 	if err != nil {
@@ -155,6 +159,9 @@ func (s *Storage) PresignPost(ctx context.Context, key, contentType string, size
 		fields[k] = v
 	}
 	fields["Content-Type"] = contentType
+	if disposition != "" {
+		fields["Content-Disposition"] = disposition
+	}
 
 	return PresignedUpload{
 		URL:       req.URL,
