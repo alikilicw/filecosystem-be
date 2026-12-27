@@ -69,15 +69,21 @@ func TestNormalizeDocStepInsert(t *testing.T) {
 		t.Fatalf("insert at the end: %v", err)
 	}
 	for name, step := range map[string]contracts.DocumentStep{
-		"no files":   {Op: contracts.DocInsert, At: 0},
-		"bad id":     {Op: contracts.DocInsert, Files: []string{"nope"}},
-		"at too far": {Op: contracts.DocInsert, Files: []string{id}, At: 4},
-		"negative":   {Op: contracts.DocInsert, Files: []string{id}, At: -1},
-		"unknown op": {Op: "shuffle"},
+		"no files":          {Op: contracts.DocInsert, At: 0},
+		"bad id":            {Op: contracts.DocInsert, Files: []string{"nope"}},
+		"at too far":        {Op: contracts.DocInsert, Files: []string{id}, At: 4},
+		"negative":          {Op: contracts.DocInsert, Files: []string{id}, At: -1},
+		"unknown op":        {Op: "shuffle"},
+		"password too long": {Op: contracts.DocInsert, Files: []string{id}, Password: strings.Repeat("x", 128)},
 	} {
 		if _, err := normalizeDocStep(step, 3); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
+	}
+
+	locked, err := normalizeDocStep(contracts.DocumentStep{Op: contracts.DocInsert, Files: []string{id}, Password: "s3cret"}, 3)
+	if err != nil || locked.Password != "s3cret" {
+		t.Errorf("insert must keep its password, got %+v, %v", locked, err)
 	}
 }
 

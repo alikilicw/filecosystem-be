@@ -58,6 +58,10 @@ func normalizeDocStep(s contracts.DocumentStep, pageCount int) (contracts.Docume
 		if len(s.Files) > contracts.MaxDocumentInputs {
 			return out, fmt.Errorf("at most %d files can be added at once", contracts.MaxDocumentInputs)
 		}
+		if len(s.Password) > contracts.MaxPasswordBytes {
+			return out, fmt.Errorf("a password has at most %d bytes", contracts.MaxPasswordBytes)
+		}
+		out.Password = s.Password
 		if s.At < 0 || s.At > pageCount {
 			return out, fmt.Errorf("at must be between 0 and %d", pageCount)
 		}
