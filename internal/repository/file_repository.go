@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // IDs are stored as strings so documents stay readable in Compass and avoid
@@ -62,6 +63,33 @@ func (r *FileRepository) Get(ctx context.Context, id uuid.UUID) (domain.File, er
 		return domain.File{}, fmt.Errorf("select file: %w", err)
 	}
 	return fromFileDocument(doc)
+}
+
+// Names reads the original names of ids. A file that is not there has none.
+func (r *FileRepository) Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	cur, err := r.files.Find(ctx,
+		bson.M{"_id": bson.M{"$in": idStrings(ids)}},
+		options.Find().SetProjection(bson.M{"original_name": 1}),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("select file names: %w", err)
+	}
+	var docs []struct {
+		ID   string `bson:"_id"`
+		Name string `bson:"original_name"`
+	}
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("read file names: %w", err)
+	}
+	out := make(map[uuid.UUID]string, len(docs))
+	for _, d := range docs {
+		id, err := uuid.Parse(d.ID)
+		if err != nil {
+			return nil, fmt.Errorf("file id %q: %w", d.ID, err)
+		}
+		out[id] = d.Name
+	}
+	return out, nil
 }
 
 // MarkReady moves a file out of pending and reports whether this call is the one

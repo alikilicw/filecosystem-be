@@ -28,7 +28,8 @@ func normalizeDocStep(s contracts.DocumentStep, pageCount int) (contracts.Docume
 			return out, fmt.Errorf("the document has only %d pages", pageCount)
 		}
 		seen := make(map[int]bool, len(s.Pages))
-		changed := len(s.Pages) != pageCount
+		out.SameWidth = s.SameWidth
+		changed := s.SameWidth || len(s.Pages) != pageCount
 		out.Pages = make([]contracts.PageRef, len(s.Pages))
 		for i, ref := range s.Pages {
 			if ref.Page < 1 || ref.Page > pageCount {

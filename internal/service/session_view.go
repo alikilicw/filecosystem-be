@@ -49,6 +49,8 @@ type PageView struct {
 	Width      float64 `json:"width"`
 	Height     float64 `json:"height"`
 	Rotate     int     `json:"rotate"`
+	// File is the id of the SourceView the page came from, when known.
+	File string `json:"file,omitempty"`
 }
 
 // SessionView is everything the editor needs to draw a session. Head is nil
@@ -70,10 +72,19 @@ type SessionView struct {
 	Edited       bool          `json:"edited"`
 	VersionsLeft int           `json:"versions_left"`
 	Original     OriginalView  `json:"original"`
+	// Sources are the uploads a document's pages came from, in the order they
+	// were added. One whose pages have all been removed since stays listed.
+	Sources []SourceView `json:"sources,omitempty"`
 	// ExpiresIn is how many seconds are left until the session is deleted,
 	// if nothing is edited. A duration rather than a time, so a client whose
 	// clock is wrong still gets it right.
 	ExpiresIn int64 `json:"expires_in"`
+}
+
+// SourceView is one upload that pages of a document came from.
+type SourceView struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 type OriginalView struct {
@@ -159,6 +170,9 @@ func (s *SessionService) Get(ctx context.Context, kind contracts.Kind, id uuid.U
 	hv.Pages = s.pages(ctx, head)
 	hv.Audio = head.Audio
 	v.Head = &hv
+	if v.Sources, err = s.sources(ctx, session, chain); err != nil {
+		return SessionView{}, err
+	}
 	v.CanUndo = head.ParentID != uuid.Nil
 	v.Edited = head.ID != session.SourceID
 	return v, nil
@@ -212,9 +226,46 @@ func (s *SessionService) pages(ctx context.Context, j domain.Job) []PageView {
 			Width:      p.Width,
 			Height:     p.Height,
 			Rotate:     p.Rotate,
+			File:       p.File,
 		})
 	}
 	return out
+}
+
+// sources names the uploads the pages of chain came from.
+func (s *SessionService) sources(ctx context.Context, session domain.Session, chain []domain.Job) ([]SourceView, error) {
+	ids := sourceIDs(session, chain)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	names, err := s.files.Names(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SourceView, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, SourceView{ID: id.String(), Name: names[id]})
+	}
+	return out, nil
+}
+
+// sourceIDs lists the uploads that any version in chain has a page of, in the
+// order the session got them. The whole chain counts, not only its head, so a
+// file keeps its place in the list when its pages are removed.
+func sourceIDs(session domain.Session, chain []domain.Job) []uuid.UUID {
+	used := map[string]bool{}
+	for _, j := range chain {
+		for _, p := range j.Pages {
+			used[p.File] = true
+		}
+	}
+	var ids []uuid.UUID
+	for _, id := range session.Uploads() {
+		if used[id.String()] {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // lastFailureCode is the failure code of the most recent failed version.

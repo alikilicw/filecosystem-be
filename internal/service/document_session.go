@@ -202,7 +202,7 @@ func (s *SessionService) documentFiles(ctx context.Context, ids []uuid.UUID) ([]
 func inputsOf(files []domain.File) []contracts.Input {
 	out := make([]contracts.Input, len(files))
 	for i, f := range files {
-		out[i] = contracts.Input{Key: f.StorageKey, Name: f.OriginalName, Mime: f.MimeType}
+		out[i] = contracts.Input{ID: f.ID.String(), Key: f.StorageKey, Name: f.OriginalName, Mime: f.MimeType}
 	}
 	return out
 }

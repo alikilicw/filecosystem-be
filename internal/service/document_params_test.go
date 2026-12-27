@@ -359,3 +359,14 @@ func TestNormalizeDocStepFlattenAndPDFA(t *testing.T) {
 		t.Error("pdfa must export: an edit after it would break the conformance")
 	}
 }
+
+func TestNormalizeSameWidth(t *testing.T) {
+	as := []contracts.PageRef{{Page: 1}, {Page: 2}}
+	got, err := normalizeDocStep(contracts.DocumentStep{Op: contracts.DocOrganize, Pages: as, SameWidth: true}, 2)
+	if err != nil || !got.SameWidth {
+		t.Fatalf("same width is a change by itself, got %+v, %v", got, err)
+	}
+	if _, err := normalizeDocStep(contracts.DocumentStep{Op: contracts.DocOrganize, Pages: as}, 2); err == nil {
+		t.Fatal("pages as they are, without it, are no change")
+	}
+}

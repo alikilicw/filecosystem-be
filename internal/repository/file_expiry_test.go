@@ -130,3 +130,24 @@ func TestUnlinkRemembersSessionsBetweenAttempts(t *testing.T) {
 		t.Errorf("left: %v", left)
 	}
 }
+
+func TestNames(t *testing.T) {
+	r := NewFileRepository(testClient(t))
+	ctx := context.Background()
+	now := time.Now().UTC()
+	f := domain.File{
+		ID: uuid.New(), OriginalName: "invoice.pdf", StorageKey: "uploads/x", Status: contracts.FileStatusReady,
+		CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	if err := r.Create(ctx, f); err != nil {
+		t.Fatal(err)
+	}
+	gone := uuid.New()
+	got, err := r.Names(ctx, []uuid.UUID{f.ID, gone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[f.ID] != "invoice.pdf" {
+		t.Fatalf("got %v", got)
+	}
+}
