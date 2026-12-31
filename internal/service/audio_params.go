@@ -23,6 +23,8 @@ type AudioEncodeChange struct {
 // AudioEditInput is one audio operation: at most one step, and any change to
 // how the result is written. At least one of them must be set.
 type AudioEditInput struct {
+	// Tool is the tool page the edit was made on, for the usage log.
+	Tool   string
 	Step   *contracts.AudioStep
 	Encode *AudioEncodeChange
 }

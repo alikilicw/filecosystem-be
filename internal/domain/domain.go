@@ -118,10 +118,42 @@ type Job struct {
 	Error           string
 	// ErrorCode is the worker's contracts.Fail* code for a failure the user
 	// can act on.
-	ErrorCode  string
+	ErrorCode string
+	// UsageID is the usage record of the session, and Usage what that record
+	// will say about this job once it finishes.
+	UsageID    uuid.UUID
+	Usage      JobUsage
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 	FinishedAt *time.Time
+}
+
+// JobUsage is what the usage log says a job was: the tool the user chose, the
+// group it is listed in, and everything the job does.
+type JobUsage struct {
+	Group      string
+	Tool       string
+	Operations []string
+}
+
+// UsageSession is the usage record of one session. It outlives the session's
+// files, so nothing in it may identify them, the session, or the client's
+// address.
+type UsageSession struct {
+	ID uuid.UUID
+	// VisitorID is the random id a browser gave itself, or uuid.Nil.
+	VisitorID uuid.UUID
+	Kind      contracts.Kind
+	StartedAt time.Time
+	ExpiresAt time.Time
+}
+
+// UsageEvent is one finished job of a session.
+type UsageEvent struct {
+	JobUsage
+	Status contracts.Status
+	Code   string
+	At     time.Time
 }
 
 func (j Job) IsTerminal() bool {

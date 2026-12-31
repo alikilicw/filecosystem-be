@@ -69,6 +69,7 @@ type SessionService struct {
 	queue    *queue.Client
 	storage  *storage.Storage
 	expiry   *Expiry
+	usage    *Usage
 	log      *slog.Logger
 }
 
@@ -79,21 +80,24 @@ func NewSessionService(
 	q *queue.Client,
 	store *storage.Storage,
 	expiry *Expiry,
+	usage *Usage,
 	log *slog.Logger,
 ) *SessionService {
-	return &SessionService{files: files, sessions: sessions, jobs: jobs, queue: q, storage: store, expiry: expiry, log: log}
+	return &SessionService{files: files, sessions: sessions, jobs: jobs, queue: q, storage: store, expiry: expiry, usage: usage, log: log}
 }
 
 // EditInput is one operation: at most one step, and any change to how the
 // result is written. At least one of them must be set.
 type EditInput struct {
+	// Tool is the tool page the edit was made on, for the usage log.
+	Tool   string
 	Step   *contracts.ImageStep
 	Encode *EncodeChange
 }
 
 // Create opens an upload for editing. Version 0 is queued at once and the
 // session stays locked until the worker has read the original.
-func (s *SessionService) Create(ctx context.Context, fileID uuid.UUID) (SessionView, error) {
+func (s *SessionService) Create(ctx context.Context, fileID uuid.UUID, opened Opened) (SessionView, error) {
 	file, err := s.files.Get(ctx, fileID)
 	if err != nil {
 		return SessionView{}, err
@@ -126,6 +130,8 @@ func (s *SessionService) Create(ctx context.Context, fileID uuid.UUID) (SessionV
 		Kind:      contracts.KindImage,
 		Operation: contracts.OpSource,
 		Status:    contracts.StatusQueued,
+		UsageID:   uuid.New(),
+		Usage:     usageOf(contracts.KindImage, opened.Tool, string(contracts.OpSource)),
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
@@ -140,6 +146,8 @@ func (s *SessionService) Create(ctx context.Context, fileID uuid.UUID) (SessionV
 	if err := s.sessions.Create(ctx, session); err != nil {
 		return SessionView{}, err
 	}
+
+	s.usage.Start(ctx, job, opened.VisitorID)
 
 	msg := s.message(file, session, job)
 	msg.InputKey = file.StorageKey
@@ -203,6 +211,11 @@ func (s *SessionService) Edit(ctx context.Context, id uuid.UUID, in EditInput) (
 		return SessionView{}, err
 	}
 
+	stepOp := ""
+	if step != nil {
+		stepOp = string(step.Op)
+	}
+
 	now := time.Now().UTC()
 	job := domain.Job{
 		ID:        jobID,
@@ -216,6 +229,8 @@ func (s *SessionService) Edit(ctx context.Context, id uuid.UUID, in EditInput) (
 		Step:      step,
 		Encode:    &enc,
 		Animation: head.Animation,
+		UsageID:   head.UsageID,
+		Usage:     usageOf(contracts.KindImage, in.Tool, encodedOperations(stepOp, enc.Format != head.Encode.Format)...),
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
@@ -307,6 +322,8 @@ func (s *SessionService) ApplyResult(ctx context.Context, res contracts.JobResul
 	if !ok {
 		return s.discardIfDeleted(ctx, res)
 	}
+	s.usage.Finish(ctx, job)
+
 	succeeded := res.Status == contracts.StatusSucceeded
 	reason := ""
 	if !succeeded {
@@ -413,6 +430,8 @@ func (s *SessionService) publish(ctx context.Context, session domain.Session, jo
 	if markErr := s.jobs.MarkFailed(ctx, job.ID, "job could not be queued"); markErr != nil {
 		s.log.Error("failed to mark unqueued job", "job_id", job.ID, "error", markErr)
 	}
+	job.Status, job.ErrorCode = contracts.StatusFailed, usageNotQueued
+	s.usage.Finish(ctx, job)
 	s.release(ctx, session.ID, job.ID, failedMessage(job.Kind))
 	return fmt.Errorf("publish job: %w", err)
 }

@@ -114,6 +114,56 @@ session uses, including those an edit added, is kept and deleted with it.
 The bucket needs `s3:ListBucket`, `s3:PutObject`, `s3:GetObject` and
 `s3:DeleteObject`.
 
+## Usage log
+
+Deleting a file leaves nothing to count, so each session also has a record in
+`usage_sessions` that outlives it, for `USAGE_TTL` (90 days). It is created when
+a session opens, and gets one event per job that succeeds, fails or cannot be
+queued:
+
+```js
+{
+  _id: "<random, not the session id>",
+  user_id: null,               // for when there are accounts
+  visitor_id: "<random>",      // X-Visitor-Id, when the browser sends one
+  kind: "document",
+  started_at, expires_at,
+  events: [{ group: "organize", tool: "extract-pages", operations: ["remove_pages"], status: "succeeded", at }]
+}
+```
+
+- It must never hold a file name, an id of a file or session, an IP address, or
+  what a user typed.
+- `tool` is the page the client says it is on, checked against `usageTools` in
+  `internal/service/usage_tools.go`. A new tool page has to be added there, or
+  it is logged as `unknown`.
+- `operations` is worked out from the request. `source` is a file being opened,
+  which for tools like Word to PDF is the whole job.
+- A log that cannot be written never fails a job. A job whose file is deleted
+  while it runs, or whose worker is lost, is not logged.
+
+Jobs and failures per tool, not counting files merely opened:
+
+```js
+db.usage_sessions.aggregate([
+  { $unwind: "$events" },
+  { $match: { $or: [
+    { "events.operations": { $ne: "source" } },
+    { "events.tool": { $in: ["repair", "unlock", "scan", "word-to-pdf", "excel-to-pdf", "powerpoint-to-pdf", "html-to-pdf"] } },
+  ] } },
+  { $group: {
+    _id: { kind: "$kind", tool: "$events.tool" },
+    jobs: { $sum: 1 },
+    failed: { $sum: { $cond: [{ $eq: ["$events.status", "failed"] }, 1, 0] } },
+  } },
+  { $sort: { jobs: -1 } },
+])
+```
+
+Merge and JPG to PDF can finish without an edit, when the pages are taken in the
+order they were opened, so this undercounts them; count their `source` events to
+see how often they were opened.
+
 ## HTTP API
 
 | Method | Path                             | Purpose                                          |
@@ -186,7 +236,7 @@ deploy             bucket CORS policy for browser uploads
 repository. Change both together or the queue protocol breaks. It also holds the
 accepted-upload table the API screens declared types against.
 
-Collections: `files` and `jobs`. Indexes are created on boot (`expires_at`,
+Collections: `files`, `jobs`, `sessions` and `usage_sessions`. Indexes are created on boot (`expires_at`,
 `status` + `updated_at`, `file_id`, `status`).
 
 ## Adding a new file family

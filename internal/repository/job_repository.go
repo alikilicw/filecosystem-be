@@ -42,6 +42,10 @@ type jobDocument struct {
 	Height          int                     `bson:"height"`
 	Error           string                  `bson:"error"`
 	ErrorCode       string                  `bson:"error_code,omitempty"`
+	UsageID         string                  `bson:"usage_id,omitempty"`
+	Group           string                  `bson:"group,omitempty"`
+	Tool            string                  `bson:"tool,omitempty"`
+	Operations      []string                `bson:"operations,omitempty"`
 	CreatedAt       time.Time               `bson:"created_at"`
 	UpdatedAt       time.Time               `bson:"updated_at"`
 	FinishedAt      *time.Time              `bson:"finished_at,omitempty"`
@@ -218,12 +222,18 @@ func toJobDocument(j domain.Job) jobDocument {
 		Height:          j.Height,
 		Error:           j.Error,
 		ErrorCode:       j.ErrorCode,
+		Group:           j.Usage.Group,
+		Tool:            j.Usage.Tool,
+		Operations:      j.Usage.Operations,
 		CreatedAt:       j.CreatedAt,
 		UpdatedAt:       j.UpdatedAt,
 		FinishedAt:      j.FinishedAt,
 	}
 	if j.ParentID != uuid.Nil {
 		doc.ParentID = j.ParentID.String()
+	}
+	if j.UsageID != uuid.Nil {
+		doc.UsageID = j.UsageID.String()
 	}
 	return doc
 }
@@ -245,6 +255,12 @@ func fromJobDocument(doc jobDocument) (domain.Job, error) {
 	if doc.ParentID != "" {
 		if parentID, err = uuid.Parse(doc.ParentID); err != nil {
 			return domain.Job{}, fmt.Errorf("parse parent id: %w", err)
+		}
+	}
+	var usageID uuid.UUID
+	if doc.UsageID != "" {
+		if usageID, err = uuid.Parse(doc.UsageID); err != nil {
+			return domain.Job{}, fmt.Errorf("parse usage id: %w", err)
 		}
 	}
 	return domain.Job{
@@ -274,6 +290,8 @@ func fromJobDocument(doc jobDocument) (domain.Job, error) {
 		Height:          doc.Height,
 		Error:           doc.Error,
 		ErrorCode:       doc.ErrorCode,
+		UsageID:         usageID,
+		Usage:           domain.JobUsage{Group: doc.Group, Tool: doc.Tool, Operations: doc.Operations},
 		CreatedAt:       doc.CreatedAt,
 		UpdatedAt:       doc.UpdatedAt,
 		FinishedAt:      doc.FinishedAt,

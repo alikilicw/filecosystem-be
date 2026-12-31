@@ -17,6 +17,10 @@ import (
 	"github.com/go-chi/cors"
 )
 
+// visitorHeader carries the random id a browser gave itself, for counting
+// visitors in the usage log.
+const visitorHeader = "X-Visitor-Id"
+
 type Server struct {
 	cfg      config.Config
 	log      *slog.Logger
@@ -52,7 +56,7 @@ func (s *Server) Handler(ctx context.Context) http.Handler {
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   splitAndTrim(s.cfg.AllowedOrigins),
 		AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodOptions},
-		AllowedHeaders:   []string{"Accept", "Content-Type", "X-Requested-With"},
+		AllowedHeaders:   []string{"Accept", "Content-Type", "X-Requested-With", visitorHeader},
 		ExposedHeaders:   []string{"X-Request-Id"},
 		AllowCredentials: false,
 		MaxAge:           300,

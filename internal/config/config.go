@@ -20,6 +20,8 @@ type Config struct {
 	FileMaxAge      time.Duration
 	UploadTTL       time.Duration
 	ShutdownTimeout time.Duration
+	// UsageTTL is how long the usage record of a session is kept.
+	UsageTTL time.Duration
 
 	// TrustProxyHeaders makes the API take the client IP from the X-Real-IP
 	// header that nginx sets, as long as the request comes from a loopback or
@@ -72,6 +74,7 @@ func Load() (Config, error) {
 		// completed is swept after twice that.
 		UploadTTL:         envDuration("UPLOAD_TTL", 15*time.Minute),
 		ShutdownTimeout:   envDuration("SHUTDOWN_TIMEOUT", 15*time.Second),
+		UsageTTL:          envDuration("USAGE_TTL", 90*24*time.Hour),
 		TrustProxyHeaders: envBool("TRUST_PROXY_HEADERS", true),
 		RateLimit: RateLimitConfig{
 			WritePerMinute: envInt("RATE_LIMIT_WRITE_PER_MIN", 60),

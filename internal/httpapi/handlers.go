@@ -116,6 +116,8 @@ func (s *Server) handleDelete(kind contracts.Kind) http.HandlerFunc {
 
 type createSessionRequest struct {
 	FileID string `json:"file_id"`
+	// Tool is the tool page the file was opened on, for the usage log.
+	Tool string `json:"tool"`
 }
 
 func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +130,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	session, err := s.sessions.Create(r.Context(), fileID)
+	session, err := s.sessions.Create(r.Context(), fileID, opened(r, req.Tool))
 	if err != nil {
 		writeServiceError(w, s.log, err)
 		return
@@ -141,6 +143,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 }
 
 type editSessionRequest struct {
+	Tool   string                `json:"tool"`
 	Step   *contracts.ImageStep  `json:"step"`
 	Encode *service.EncodeChange `json:"encode"`
 }
@@ -156,7 +159,7 @@ func (s *Server) handleEditSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sessionAction(w, r, http.StatusAccepted, func(ctx context.Context, id uuid.UUID) (service.SessionView, error) {
-		return s.sessions.Edit(ctx, id, service.EditInput{Step: req.Step, Encode: req.Encode})
+		return s.sessions.Edit(ctx, id, service.EditInput{Tool: req.Tool, Step: req.Step, Encode: req.Encode})
 	})
 }
 
@@ -178,7 +181,8 @@ type createDocumentSessionRequest struct {
 	Password string `json:"password"`
 	// Repair rewrites every PDF through qpdf as it is opened, which is what
 	// the repair tool is; a PDF too damaged to read is repaired either way.
-	Repair bool `json:"repair"`
+	Repair bool   `json:"repair"`
+	Tool   string `json:"tool"`
 }
 
 // handleCreateDocumentSession opens the files, in order, as one document.
@@ -196,7 +200,7 @@ func (s *Server) handleCreateDocumentSession(w http.ResponseWriter, r *http.Requ
 		}
 		ids = append(ids, id)
 	}
-	session, err := s.sessions.CreateDocument(r.Context(), ids, req.Password, req.Repair)
+	session, err := s.sessions.CreateDocument(r.Context(), ids, req.Password, req.Repair, opened(r, req.Tool))
 	if err != nil {
 		writeServiceError(w, s.log, err)
 		return
@@ -209,6 +213,7 @@ func (s *Server) handleGetDocumentSession(w http.ResponseWriter, r *http.Request
 }
 
 type editDocumentSessionRequest struct {
+	Tool string                  `json:"tool"`
 	Step *contracts.DocumentStep `json:"step"`
 }
 
@@ -223,7 +228,7 @@ func (s *Server) handleEditDocumentSession(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.sessionAction(w, r, http.StatusAccepted, func(ctx context.Context, id uuid.UUID) (service.SessionView, error) {
-		return s.sessions.EditDocument(ctx, id, *req.Step)
+		return s.sessions.EditDocument(ctx, id, *req.Step, req.Tool)
 	})
 }
 
@@ -250,7 +255,7 @@ func (s *Server) handleCreateAudioSession(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	session, err := s.sessions.CreateAudio(r.Context(), fileID)
+	session, err := s.sessions.CreateAudio(r.Context(), fileID, opened(r, req.Tool))
 	if err != nil {
 		writeServiceError(w, s.log, err)
 		return
@@ -263,6 +268,7 @@ func (s *Server) handleGetAudioSession(w http.ResponseWriter, r *http.Request) {
 }
 
 type editAudioSessionRequest struct {
+	Tool   string                     `json:"tool"`
 	Step   *contracts.AudioStep       `json:"step"`
 	Encode *service.AudioEncodeChange `json:"encode"`
 }
@@ -278,7 +284,7 @@ func (s *Server) handleEditAudioSession(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.sessionAction(w, r, http.StatusAccepted, func(ctx context.Context, id uuid.UUID) (service.SessionView, error) {
-		return s.sessions.EditAudio(ctx, id, service.AudioEditInput{Step: req.Step, Encode: req.Encode})
+		return s.sessions.EditAudio(ctx, id, service.AudioEditInput{Tool: req.Tool, Step: req.Step, Encode: req.Encode})
 	})
 }
 
@@ -327,6 +333,16 @@ func (s *Server) sessionAction(w http.ResponseWriter, r *http.Request, status in
 		return
 	}
 	writeJSON(w, status, map[string]any{"session": session})
+}
+
+// opened says where a session was opened from. A visitor id that is not a
+// UUID is ignored: it only serves the usage log.
+func opened(r *http.Request, tool string) service.Opened {
+	visitor, err := uuid.Parse(r.Header.Get(visitorHeader))
+	if err != nil {
+		visitor = uuid.Nil
+	}
+	return service.Opened{Tool: tool, VisitorID: visitor}
 }
 
 func decodeJSON(r *http.Request, dst any) error {

@@ -69,7 +69,8 @@ func run(log *slog.Logger) error {
 	expiry := service.NewExpiry(fileRepo, store, log, cfg.FileIdleTTL, cfg.FileMaxAge, cfg.UploadTTL)
 
 	broker := queue.New(cfg.RabbitURL, log)
-	sessionService := service.NewSessionService(fileRepo, sessionRepo, jobRepo, broker, store, expiry, log)
+	usage := service.NewUsage(repository.NewUsageRepository(mongo), log, cfg.UsageTTL)
+	sessionService := service.NewSessionService(fileRepo, sessionRepo, jobRepo, broker, store, expiry, usage, log)
 	broker.RegisterConsumer(contracts.QueueJobResults, 16, 4, service.NewResultConsumer(sessionService, log).Handle)
 	if err := broker.Start(ctx); err != nil {
 		return err

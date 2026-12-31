@@ -14,7 +14,7 @@ import (
 
 // CreateAudio opens an uploaded audio file. Version 0 is queued at once and
 // the session stays locked until the worker has measured the original.
-func (s *SessionService) CreateAudio(ctx context.Context, fileID uuid.UUID) (SessionView, error) {
+func (s *SessionService) CreateAudio(ctx context.Context, fileID uuid.UUID, opened Opened) (SessionView, error) {
 	file, err := s.files.Get(ctx, fileID)
 	if err != nil {
 		return SessionView{}, err
@@ -47,6 +47,8 @@ func (s *SessionService) CreateAudio(ctx context.Context, fileID uuid.UUID) (Ses
 		Kind:      contracts.KindAudio,
 		Operation: contracts.OpSource,
 		Status:    contracts.StatusQueued,
+		UsageID:   uuid.New(),
+		Usage:     usageOf(contracts.KindAudio, opened.Tool, string(contracts.OpSource)),
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
@@ -61,6 +63,8 @@ func (s *SessionService) CreateAudio(ctx context.Context, fileID uuid.UUID) (Ses
 	if err := s.sessions.Create(ctx, session); err != nil {
 		return SessionView{}, err
 	}
+
+	s.usage.Start(ctx, job, opened.VisitorID)
 
 	msg := s.message(file, session, job)
 	msg.InputKey = file.StorageKey
@@ -153,6 +157,12 @@ func (s *SessionService) EditAudio(ctx context.Context, id uuid.UUID, in AudioEd
 		return SessionView{}, err
 	}
 
+	stepOp := ""
+	if step != nil {
+		stepOp = string(step.Op)
+	}
+	converted := enc.Format != head.AudioEncode.Format || !inFormat(head, enc.Format)
+
 	now := time.Now().UTC()
 	job := domain.Job{
 		ID:          jobID,
@@ -165,6 +175,8 @@ func (s *SessionService) EditAudio(ctx context.Context, id uuid.UUID, in AudioEd
 		Status:      contracts.StatusQueued,
 		AudioStep:   step,
 		AudioEncode: &enc,
+		UsageID:     head.UsageID,
+		Usage:       usageOf(contracts.KindAudio, in.Tool, encodedOperations(stepOp, converted)...),
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}

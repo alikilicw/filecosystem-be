@@ -19,6 +19,7 @@ const (
 	CollectionFiles    = "files"
 	CollectionJobs     = "jobs"
 	CollectionSessions = "sessions"
+	CollectionUsage    = "usage_sessions"
 )
 
 // Client wraps a MongoDB database and owns the underlying connection.
@@ -105,6 +106,14 @@ func EnsureIndexes(ctx context.Context, client *Client, log *slog.Logger) error 
 		{Keys: bson.D{{Key: "file_id", Value: 1}}},
 	}); err != nil {
 		return fmt.Errorf("create sessions indexes: %w", err)
+	}
+
+	// MongoDB deletes a usage record itself once its expires_at has passed.
+	usage := client.Collection(CollectionUsage)
+	if _, err := usage.Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{Key: "expires_at", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(0)},
+	}); err != nil {
+		return fmt.Errorf("create usage indexes: %w", err)
 	}
 
 	log.Info("mongodb indexes ready")

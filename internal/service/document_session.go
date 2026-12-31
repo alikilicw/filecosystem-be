@@ -16,7 +16,7 @@ import (
 // to the worker in the job message and is stored nowhere. repair has the
 // worker rebuild every PDF through qpdf as it reads it. Version 0 is queued
 // at once and the session stays locked until the worker has read every file.
-func (s *SessionService) CreateDocument(ctx context.Context, fileIDs []uuid.UUID, password string, repair bool) (SessionView, error) {
+func (s *SessionService) CreateDocument(ctx context.Context, fileIDs []uuid.UUID, password string, repair bool, opened Opened) (SessionView, error) {
 	if len(fileIDs) == 0 {
 		return SessionView{}, fmt.Errorf("%w: at least one file is required", domain.ErrInvalidInput)
 	}
@@ -51,6 +51,8 @@ func (s *SessionService) CreateDocument(ctx context.Context, fileIDs []uuid.UUID
 		Kind:      contracts.KindDocument,
 		Operation: contracts.OpSource,
 		Status:    contracts.StatusQueued,
+		UsageID:   uuid.New(),
+		Usage:     usageOf(contracts.KindDocument, opened.Tool, string(contracts.OpSource)),
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
@@ -65,6 +67,8 @@ func (s *SessionService) CreateDocument(ctx context.Context, fileIDs []uuid.UUID
 	if err := s.sessions.Create(ctx, session); err != nil {
 		return SessionView{}, err
 	}
+
+	s.usage.Start(ctx, job, opened.VisitorID)
 
 	msg := s.message(first, session, job)
 	msg.InputKey = first.StorageKey
@@ -81,7 +85,7 @@ func (s *SessionService) CreateDocument(ctx context.Context, fileIDs []uuid.UUID
 
 // EditDocument makes a new version of a document from its head. It fails
 // with ErrBusy while another operation runs.
-func (s *SessionService) EditDocument(ctx context.Context, id uuid.UUID, step contracts.DocumentStep) (SessionView, error) {
+func (s *SessionService) EditDocument(ctx context.Context, id uuid.UUID, step contracts.DocumentStep, tool string) (SessionView, error) {
 	session, err := s.load(ctx, contracts.KindDocument, id)
 	if err != nil {
 		return SessionView{}, err
@@ -158,6 +162,8 @@ func (s *SessionService) EditDocument(ctx context.Context, id uuid.UUID, step co
 		Operation: contracts.OpEdit,
 		Status:    contracts.StatusQueued,
 		DocStep:   &clean,
+		UsageID:   head.UsageID,
+		Usage:     usageOf(contracts.KindDocument, tool, documentOperations(clean, len(head.Pages))...),
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
