@@ -12,19 +12,16 @@ import (
 // VersionView is one version as the editor sees it. Width and Height are one
 // frame's size; SizeBytes is the exact size of the file a download gives.
 type VersionView struct {
-	ID        uuid.UUID               `json:"id"`
-	Seq       int                     `json:"seq"`
-	Operation contracts.Operation     `json:"operation"`
-	Status    contracts.Status        `json:"status"`
-	Step      *contracts.ImageStep    `json:"step,omitempty"`
-	DocStep   *contracts.DocumentStep `json:"doc_step,omitempty"`
+	ID      uuid.UUID               `json:"id"`
+	Step    *contracts.ImageStep    `json:"step,omitempty"`
+	DocStep *contracts.DocumentStep `json:"doc_step,omitempty"`
 	// AudioStep, AudioEncode and Audio describe an audio version. Audio's
 	// waveform is filled for the head only.
 	AudioStep   *contracts.AudioStep   `json:"audio_step,omitempty"`
 	AudioEncode *contracts.AudioEncode `json:"audio_encode,omitempty"`
 	Audio       *contracts.AudioInfo   `json:"audio,omitempty"`
-	Encode      *contracts.Encode      `json:"encode,omitempty"`
-	Animation   *contracts.Animation   `json:"animation,omitempty"`
+	Encode      *EncodeView            `json:"encode,omitempty"`
+	Animation   *AnimationView         `json:"animation,omitempty"`
 	Width       int                    `json:"width,omitempty"`
 	Height      int                    `json:"height,omitempty"`
 	FileName    string                 `json:"file_name,omitempty"`
@@ -35,8 +32,24 @@ type VersionView struct {
 	PageCount int `json:"page_count,omitempty"`
 	// Pages is filled for the head of a document session only: it is one URL
 	// per page, too many to repeat for every version in the history.
-	Pages     []PageView `json:"pages,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
+	Pages []PageView `json:"pages,omitempty"`
+}
+
+// EncodeView is the part of contracts.Encode the editor shows or starts its
+// settings from.
+type EncodeView struct {
+	Format       string `json:"format"`
+	Quality      int    `json:"quality,omitempty"`
+	Lossless     bool   `json:"lossless,omitempty"`
+	Palette      bool   `json:"palette,omitempty"`
+	Compression  string `json:"compression,omitempty"`
+	KeepMetadata bool   `json:"keep_metadata"`
+	TargetBytes  int64  `json:"target_bytes,omitempty"`
+}
+
+// AnimationView says how many frames an image has.
+type AnimationView struct {
+	Frames int `json:"frames"`
 }
 
 // PageView is one page of a document. ID names its preview, which several
@@ -56,22 +69,18 @@ type PageView struct {
 // SessionView is everything the editor needs to draw a session. Head is nil
 // until the original has been opened.
 type SessionView struct {
-	ID         uuid.UUID      `json:"id"`
-	Kind       contracts.Kind `json:"kind"`
-	FileID     uuid.UUID      `json:"file_id"`
-	Processing bool           `json:"processing"`
-	Pending    *VersionView   `json:"pending,omitempty"`
-	Error      string         `json:"error,omitempty"`
+	ID         uuid.UUID `json:"id"`
+	Processing bool      `json:"processing"`
+	Error      string    `json:"error,omitempty"`
 	// ErrorCode is the contracts.Fail* code behind Error, when there is one,
 	// so the client can say it in the user's language.
 	ErrorCode string       `json:"error_code,omitempty"`
 	Head      *VersionView `json:"head,omitempty"`
 	// History is the chain from the original to the head.
-	History      []VersionView `json:"history"`
-	CanUndo      bool          `json:"can_undo"`
-	Edited       bool          `json:"edited"`
-	VersionsLeft int           `json:"versions_left"`
-	Original     OriginalView  `json:"original"`
+	History  []VersionView `json:"history"`
+	CanUndo  bool          `json:"can_undo"`
+	Edited   bool          `json:"edited"`
+	Original OriginalView  `json:"original"`
 	// Sources are the uploads a document's pages came from, in the order they
 	// were added. One whose pages have all been removed since stays listed.
 	Sources []SourceView `json:"sources,omitempty"`
@@ -113,12 +122,9 @@ func (s *SessionService) Get(ctx context.Context, kind contracts.Kind, id uuid.U
 	}
 
 	v := SessionView{
-		ID:           session.ID,
-		Kind:         session.Kind,
-		FileID:       session.FileID,
-		Error:        session.LastError,
-		History:      []VersionView{},
-		VersionsLeft: max(0, contracts.MaxVersions-session.NextSeq),
+		ID:      session.ID,
+		Error:   session.LastError,
+		History: []VersionView{},
 		Original: OriginalView{
 			Name:      file.OriginalName,
 			SizeBytes: file.SizeBytes,
@@ -133,8 +139,6 @@ func (s *SessionService) Get(ctx context.Context, kind contracts.Kind, id uuid.U
 			switch {
 			case session.Locked(now):
 				v.Processing = true
-				pv := s.version(ctx, pending)
-				v.Pending = &pv
 			case !pending.IsTerminal():
 				v.Error = "The operation took too long and was abandoned."
 			}
@@ -181,23 +185,19 @@ func (s *SessionService) Get(ctx context.Context, kind contracts.Kind, id uuid.U
 func (s *SessionService) version(ctx context.Context, j domain.Job) VersionView {
 	v := VersionView{
 		ID:          j.ID,
-		Seq:         j.Seq,
-		Operation:   j.Operation,
-		Status:      j.Status,
 		Step:        j.Step,
 		DocStep:     j.DocStep,
 		AudioStep:   j.AudioStep,
 		AudioEncode: j.AudioEncode,
 		Audio:       withoutPeaks(j.Audio),
 		PageCount:   len(j.Pages),
-		Encode:      j.Encode,
-		Animation:   j.Animation,
+		Encode:      encodeView(j.Encode),
+		Animation:   animationView(j.Animation),
 		Width:       j.Width,
 		Height:      j.Height,
 		FileName:    j.ResultName,
 		SizeBytes:   j.ResultSize,
 		MimeType:    j.ResultMime,
-		CreatedAt:   j.CreatedAt,
 	}
 	if j.PreviewKey != "" {
 		if url, err := s.storage.ObjectURL(ctx, j.PreviewKey); err != nil {
@@ -276,6 +276,28 @@ func lastFailureCode(jobs []domain.Job) string {
 		}
 	}
 	return ""
+}
+
+func encodeView(e *contracts.Encode) *EncodeView {
+	if e == nil {
+		return nil
+	}
+	return &EncodeView{
+		Format:       e.Format,
+		Quality:      e.Quality,
+		Lossless:     e.Lossless,
+		Palette:      e.Palette,
+		Compression:  e.Compression,
+		KeepMetadata: e.KeepMetadata,
+		TargetBytes:  e.TargetBytes,
+	}
+}
+
+func animationView(a *contracts.Animation) *AnimationView {
+	if a == nil {
+		return nil
+	}
+	return &AnimationView{Frames: a.Frames}
 }
 
 // withoutPeaks is an audio version's measurements without its waveform,

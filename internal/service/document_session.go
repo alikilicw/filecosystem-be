@@ -41,7 +41,6 @@ func (s *SessionService) CreateDocument(ctx context.Context, fileIDs []uuid.UUID
 		NextSeq:       1,
 		LockExpiresAt: now.Add(lockTTL),
 		CreatedAt:     now,
-		UpdatedAt:     now,
 	}
 	job := domain.Job{
 		ID:        uuid.New(),
@@ -54,7 +53,6 @@ func (s *SessionService) CreateDocument(ctx context.Context, fileIDs []uuid.UUID
 		UsageID:   uuid.New(),
 		Usage:     usageOf(contracts.KindDocument, opened.Tool, string(contracts.OpSource)),
 		CreatedAt: now,
-		UpdatedAt: now,
 	}
 	session.SourceID, session.HeadID, session.LockJobID = job.ID, job.ID, job.ID
 
@@ -165,7 +163,6 @@ func (s *SessionService) EditDocument(ctx context.Context, id uuid.UUID, step co
 		UsageID:   head.UsageID,
 		Usage:     usageOf(contracts.KindDocument, tool, documentOperations(clean, len(head.Pages))...),
 		CreatedAt: now,
-		UpdatedAt: now,
 	}
 	if err := s.jobs.Create(ctx, job); err != nil {
 		s.release(ctx, id, jobID, "")

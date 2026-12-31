@@ -39,9 +39,8 @@ type Storage struct {
 // the bucket as a multipart form: every entry in Fields goes into the form,
 // followed by the file itself as the last field, named "file".
 type PresignedUpload struct {
-	URL       string            `json:"url"`
-	Fields    map[string]string `json:"fields"`
-	ExpiresAt time.Time         `json:"expires_at"`
+	URL    string
+	Fields map[string]string
 }
 
 func New(cfg config.S3Config) *Storage {
@@ -213,11 +212,7 @@ func (s *Storage) PresignPost(ctx context.Context, key, contentType, disposition
 		fields["Content-Disposition"] = disposition
 	}
 
-	return PresignedUpload{
-		URL:       req.URL,
-		Fields:    fields,
-		ExpiresAt: time.Now().UTC().Add(ttl),
-	}, nil
+	return PresignedUpload{URL: req.URL, Fields: fields}, nil
 }
 
 // Head reports what is actually stored under a key without fetching the body.

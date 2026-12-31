@@ -102,7 +102,6 @@ func (s *FileService) CreateUpload(ctx context.Context, in CreateUploadInput) (d
 		Kind:         kind,
 		Status:       contracts.FileStatusPending,
 		CreatedAt:    now,
-		UpdatedAt:    now,
 		// Enough for the upload itself; the idle period starts when it is
 		// reported finished.
 		ExpiresAt: now.Add(2*s.uploadTTL + s.expiry.idle),

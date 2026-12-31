@@ -29,7 +29,6 @@ type sessionDocument struct {
 	LockExpiresAt time.Time      `bson:"lock_expires_at"`
 	LastError     string         `bson:"last_error"`
 	CreatedAt     time.Time      `bson:"created_at"`
-	UpdatedAt     time.Time      `bson:"updated_at"`
 }
 
 // SessionRepository keeps the session documents. The lock is a field on the
@@ -86,7 +85,6 @@ func (r *SessionRepository) Acquire(ctx context.Context, id, jobID uuid.UUID, tt
 				"lock_job_id":     jobID.String(),
 				"lock_expires_at": now.Add(ttl),
 				"last_error":      "",
-				"updated_at":      now,
 			},
 			"$inc": bson.M{"next_seq": 1},
 		},
@@ -131,7 +129,6 @@ func (r *SessionRepository) Finish(ctx context.Context, id, jobID uuid.UUID, suc
 	set := bson.M{
 		"lock_job_id": "",
 		"last_error":  reason,
-		"updated_at":  time.Now().UTC(),
 	}
 	if succeeded {
 		set["head_id"] = jobID.String()
@@ -159,7 +156,6 @@ func (r *SessionRepository) MoveHead(ctx context.Context, id, from, to uuid.UUID
 	res, err := r.sessions.UpdateOne(ctx, filter, bson.M{"$set": bson.M{
 		"head_id":    to.String(),
 		"last_error": "",
-		"updated_at": now,
 	}})
 	if err != nil {
 		return fmt.Errorf("move session head: %w", err)
@@ -186,7 +182,6 @@ func toSessionDocument(s domain.Session) sessionDocument {
 		LockExpiresAt: s.LockExpiresAt,
 		LastError:     s.LastError,
 		CreatedAt:     s.CreatedAt,
-		UpdatedAt:     s.UpdatedAt,
 	}
 	if s.LockJobID != uuid.Nil {
 		doc.LockJobID = s.LockJobID.String()
@@ -211,7 +206,6 @@ func fromSessionDocument(doc sessionDocument) (domain.Session, error) {
 		LockExpiresAt: doc.LockExpiresAt,
 		LastError:     doc.LastError,
 		CreatedAt:     doc.CreatedAt,
-		UpdatedAt:     doc.UpdatedAt,
 	}
 	if s.Kind == "" {
 		s.Kind = contracts.KindImage

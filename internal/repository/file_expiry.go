@@ -72,7 +72,7 @@ func (r *FileRepository) ExpireAbandoned(ctx context.Context, cutoff time.Time) 
 	res, err := r.files.UpdateMany(ctx,
 		bson.M{
 			"status":     contracts.FileStatusPending,
-			"updated_at": bson.M{"$lt": cutoff},
+			"created_at": bson.M{"$lt": cutoff},
 			"expires_at": alive(now),
 		},
 		bson.M{"$set": bson.M{"expires_at": now}},

@@ -22,16 +22,15 @@ var (
 // the timestamps is what the client claimed at ticket time; nothing inspects the
 // stored object, so none of it is verified.
 type File struct {
-	ID           uuid.UUID            `json:"id"`
-	OriginalName string               `json:"original_name"`
-	StorageKey   string               `json:"-"`
-	MimeType     string               `json:"mime_type"`
-	SizeBytes    int64                `json:"size_bytes"`
-	Kind         contracts.Kind       `json:"kind"`
-	Status       contracts.FileStatus `json:"status"`
-	CreatedAt    time.Time            `json:"created_at"`
-	UpdatedAt    time.Time            `json:"updated_at"`
-	ExpiresAt    time.Time            `json:"expires_at"`
+	ID           uuid.UUID
+	OriginalName string
+	StorageKey   string
+	MimeType     string
+	SizeBytes    int64
+	Kind         contracts.Kind
+	Status       contracts.FileStatus
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
 }
 
 // IsUsable reports whether the file may be used as a source for a job. A file
@@ -63,7 +62,6 @@ type Session struct {
 	// LastError is why the most recent operation failed, cleared by the next.
 	LastError string
 	CreatedAt time.Time
-	UpdatedAt time.Time
 }
 
 // Uploads is every upload the session uses, FileID first.
@@ -124,7 +122,6 @@ type Job struct {
 	UsageID    uuid.UUID
 	Usage      JobUsage
 	CreatedAt  time.Time
-	UpdatedAt  time.Time
 	FinishedAt *time.Time
 }
 

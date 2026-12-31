@@ -120,7 +120,6 @@ func (s *SessionService) Create(ctx context.Context, fileID uuid.UUID, opened Op
 		NextSeq:       1,
 		LockExpiresAt: now.Add(lockTTL),
 		CreatedAt:     now,
-		UpdatedAt:     now,
 	}
 	job := domain.Job{
 		ID:        uuid.New(),
@@ -133,7 +132,6 @@ func (s *SessionService) Create(ctx context.Context, fileID uuid.UUID, opened Op
 		UsageID:   uuid.New(),
 		Usage:     usageOf(contracts.KindImage, opened.Tool, string(contracts.OpSource)),
 		CreatedAt: now,
-		UpdatedAt: now,
 	}
 	session.SourceID, session.HeadID, session.LockJobID = job.ID, job.ID, job.ID
 
@@ -232,7 +230,6 @@ func (s *SessionService) Edit(ctx context.Context, id uuid.UUID, in EditInput) (
 		UsageID:   head.UsageID,
 		Usage:     usageOf(contracts.KindImage, in.Tool, encodedOperations(stepOp, enc.Format != head.Encode.Format)...),
 		CreatedAt: now,
-		UpdatedAt: now,
 	}
 	if err := s.jobs.Create(ctx, job); err != nil {
 		s.release(ctx, id, jobID, "")
@@ -404,16 +401,11 @@ func (s *SessionService) extend(ctx context.Context, session domain.Session, job
 func (s *SessionService) message(file domain.File, session domain.Session, job domain.Job) contracts.JobMessage {
 	return contracts.JobMessage{
 		JobID:        job.ID.String(),
-		FileID:       file.ID.String(),
-		SessionID:    session.ID.String(),
-		Seq:          job.Seq,
 		Kind:         job.Kind,
 		Operation:    job.Operation,
-		SourceKey:    file.StorageKey,
 		SourceName:   file.OriginalName,
 		SourceMime:   file.MimeType,
 		OutputPrefix: fmt.Sprintf(sessionsPrefix+"%s/%s/", session.ID, job.ID),
-		CreatedAt:    job.CreatedAt,
 	}
 }
 

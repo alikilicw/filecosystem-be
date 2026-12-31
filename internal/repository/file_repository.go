@@ -26,7 +26,6 @@ type fileDocument struct {
 	Kind         contracts.Kind       `bson:"kind"`
 	Status       contracts.FileStatus `bson:"status"`
 	CreatedAt    time.Time            `bson:"created_at"`
-	UpdatedAt    time.Time            `bson:"updated_at"`
 	ExpiresAt    time.Time            `bson:"expires_at"`
 }
 
@@ -93,16 +92,12 @@ func (r *FileRepository) Names(ctx context.Context, ids []uuid.UUID) (map[uuid.U
 }
 
 // MarkReady moves a file out of pending and reports whether this call is the one
-// that did it. The guard makes a duplicate complete request cheap and keeps the
-// timestamps honest when a client reports the same upload twice.
+// that did it. The guard makes a duplicate complete request cheap.
 func (r *FileRepository) MarkReady(ctx context.Context, id uuid.UUID) (bool, error) {
 	now := time.Now().UTC()
 	res, err := r.files.UpdateOne(ctx,
 		bson.M{"_id": id.String(), "status": contracts.FileStatusPending, "expires_at": alive(now)},
-		bson.M{"$set": bson.M{
-			"status":     contracts.FileStatusReady,
-			"updated_at": now,
-		}},
+		bson.M{"$set": bson.M{"status": contracts.FileStatusReady}},
 	)
 	if err != nil {
 		return false, fmt.Errorf("mark file ready: %w", err)
@@ -120,7 +115,6 @@ func toFileDocument(f domain.File) fileDocument {
 		Kind:         f.Kind,
 		Status:       f.Status,
 		CreatedAt:    f.CreatedAt,
-		UpdatedAt:    f.UpdatedAt,
 		ExpiresAt:    f.ExpiresAt,
 	}
 }
@@ -139,7 +133,6 @@ func fromFileDocument(doc fileDocument) (domain.File, error) {
 		Kind:         doc.Kind,
 		Status:       doc.Status,
 		CreatedAt:    doc.CreatedAt,
-		UpdatedAt:    doc.UpdatedAt,
 		ExpiresAt:    doc.ExpiresAt,
 	}, nil
 }

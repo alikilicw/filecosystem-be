@@ -14,9 +14,7 @@ import (
 )
 
 type usageDocument struct {
-	ID string `bson:"_id"`
-	// UserID is null until there are accounts.
-	UserID    *string         `bson:"user_id"`
+	ID        string          `bson:"_id"`
 	VisitorID string          `bson:"visitor_id,omitempty"`
 	Kind      contracts.Kind  `bson:"kind"`
 	StartedAt time.Time       `bson:"started_at"`

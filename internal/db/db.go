@@ -87,7 +87,7 @@ func EnsureIndexes(ctx context.Context, client *Client, log *slog.Logger) error 
 	if _, err := files.Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{Key: "expires_at", Value: 1}}},
 		// Serves the abandoned-upload sweep, which scans by status and age.
-		{Keys: bson.D{{Key: "status", Value: 1}, {Key: "updated_at", Value: 1}}},
+		{Keys: bson.D{{Key: "status", Value: 1}, {Key: "created_at", Value: 1}}},
 	}); err != nil {
 		return fmt.Errorf("create files indexes: %w", err)
 	}
@@ -95,7 +95,6 @@ func EnsureIndexes(ctx context.Context, client *Client, log *slog.Logger) error 
 	jobs := client.Collection(CollectionJobs)
 	if _, err := jobs.Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{Key: "file_id", Value: 1}}},
-		{Keys: bson.D{{Key: "status", Value: 1}}},
 		{Keys: bson.D{{Key: "session_id", Value: 1}, {Key: "seq", Value: 1}}},
 	}); err != nil {
 		return fmt.Errorf("create jobs indexes: %w", err)

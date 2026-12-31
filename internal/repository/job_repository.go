@@ -47,7 +47,6 @@ type jobDocument struct {
 	Tool            string                  `bson:"tool,omitempty"`
 	Operations      []string                `bson:"operations,omitempty"`
 	CreatedAt       time.Time               `bson:"created_at"`
-	UpdatedAt       time.Time               `bson:"updated_at"`
 	FinishedAt      *time.Time              `bson:"finished_at,omitempty"`
 }
 
@@ -129,7 +128,6 @@ func (r *JobRepository) ApplyResult(ctx context.Context, res contracts.JobResult
 		"error":       res.Error,
 		"error_code":  res.Code,
 		"finished_at": finishedAt,
-		"updated_at":  time.Now().UTC(),
 	}
 	if res.Status == contracts.StatusSucceeded {
 		set["result_key"] = res.ResultKey
@@ -184,7 +182,6 @@ func (r *JobRepository) MarkFailed(ctx context.Context, id uuid.UUID, reason str
 			"status":      contracts.StatusFailed,
 			"error":       reason,
 			"finished_at": now,
-			"updated_at":  now,
 		}},
 	)
 	if err != nil {
@@ -226,7 +223,6 @@ func toJobDocument(j domain.Job) jobDocument {
 		Tool:            j.Usage.Tool,
 		Operations:      j.Usage.Operations,
 		CreatedAt:       j.CreatedAt,
-		UpdatedAt:       j.UpdatedAt,
 		FinishedAt:      j.FinishedAt,
 	}
 	if j.ParentID != uuid.Nil {
@@ -293,7 +289,6 @@ func fromJobDocument(doc jobDocument) (domain.Job, error) {
 		UsageID:         usageID,
 		Usage:           domain.JobUsage{Group: doc.Group, Tool: doc.Tool, Operations: doc.Operations},
 		CreatedAt:       doc.CreatedAt,
-		UpdatedAt:       doc.UpdatedAt,
 		FinishedAt:      doc.FinishedAt,
 	}, nil
 }

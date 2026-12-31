@@ -42,7 +42,7 @@ func addFile(t *testing.T, r *FileRepository, age, left time.Duration, status co
 	now := time.Now().UTC()
 	f := domain.File{
 		ID: uuid.New(), StorageKey: "uploads/x", Status: status,
-		CreatedAt: now.Add(-age), UpdatedAt: now.Add(-age), ExpiresAt: now.Add(left),
+		CreatedAt: now.Add(-age), ExpiresAt: now.Add(left),
 	}
 	if err := r.Create(context.Background(), f); err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func TestNames(t *testing.T) {
 	now := time.Now().UTC()
 	f := domain.File{
 		ID: uuid.New(), OriginalName: "invoice.pdf", StorageKey: "uploads/x", Status: contracts.FileStatusReady,
-		CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour),
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 	}
 	if err := r.Create(ctx, f); err != nil {
 		t.Fatal(err)

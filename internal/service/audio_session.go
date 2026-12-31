@@ -37,7 +37,6 @@ func (s *SessionService) CreateAudio(ctx context.Context, fileID uuid.UUID, open
 		NextSeq:       1,
 		LockExpiresAt: now.Add(lockTTL),
 		CreatedAt:     now,
-		UpdatedAt:     now,
 	}
 	job := domain.Job{
 		ID:        uuid.New(),
@@ -50,7 +49,6 @@ func (s *SessionService) CreateAudio(ctx context.Context, fileID uuid.UUID, open
 		UsageID:   uuid.New(),
 		Usage:     usageOf(contracts.KindAudio, opened.Tool, string(contracts.OpSource)),
 		CreatedAt: now,
-		UpdatedAt: now,
 	}
 	session.SourceID, session.HeadID, session.LockJobID = job.ID, job.ID, job.ID
 
@@ -178,7 +176,6 @@ func (s *SessionService) EditAudio(ctx context.Context, id uuid.UUID, in AudioEd
 		UsageID:     head.UsageID,
 		Usage:       usageOf(contracts.KindAudio, in.Tool, encodedOperations(stepOp, converted)...),
 		CreatedAt:   now,
-		UpdatedAt:   now,
 	}
 	if err := s.jobs.Create(ctx, job); err != nil {
 		s.release(ctx, id, jobID, "")

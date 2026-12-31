@@ -42,6 +42,12 @@ type createUploadRequest struct {
 	SizeBytes   int64  `json:"size_bytes"`
 }
 
+// fileView is an upload as the client sees it: the id is all it needs to open
+// a session with it or delete it.
+type fileView struct {
+	ID uuid.UUID `json:"id"`
+}
+
 // handleCreateUpload issues the presigned form the browser POSTs the bytes to:
 // upload_fields go into a multipart form, followed by the file as the last
 // field, named "file". No file bytes ever reach this process.
@@ -63,10 +69,9 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"file":              file,
-		"upload_url":        upload.URL,
-		"upload_fields":     upload.Fields,
-		"upload_expires_at": upload.ExpiresAt,
+		"file":          fileView{ID: file.ID},
+		"upload_url":    upload.URL,
+		"upload_fields": upload.Fields,
 	})
 }
 
@@ -83,7 +88,7 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, s.log, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"file": file})
+	writeJSON(w, http.StatusOK, map[string]any{"file": fileView{ID: file.ID}})
 }
 
 // handleDeleteFile removes an upload that no session uses yet.

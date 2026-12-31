@@ -70,8 +70,8 @@ Without that, uploads fail in the browser with an opaque network error while
 An upload is a three-step handshake. The API never receives file bytes.
 
 1. `POST /api/v1/files` with the file's name, type and size. The response holds
-   the reserved file (`status: pending`), an `upload_url`, the `upload_fields`
-   of a presigned S3 POST policy, and its `upload_expires_at`.
+   the reserved file's `id`, an `upload_url`, and the `upload_fields` of a
+   presigned S3 POST policy.
 2. `POST` a `multipart/form-data` form to `upload_url`: every entry of
    `upload_fields` first, then the file as the last field, named `file`. The
    signed policy pins the key, the content type and the exact size in bytes,
@@ -79,8 +79,8 @@ An upload is a three-step handshake. The API never receives file bytes.
    `EntityTooSmall`, `AccessDenied`). What the bytes actually are is still not
    checked.
 3. `POST /api/v1/files/{id}/complete`. This is the only signal the API gets that
-   an object appeared, and it is what makes the file usable. The response comes
-   back `ready`. Calling it more than once is safe.
+   an object appeared, and it is what makes the file usable (`ready`). The
+   response holds its `id`. Calling it more than once is safe.
 
 | Status    | Meaning                                          |
 | --------- | ------------------------------------------------ |
@@ -124,7 +124,6 @@ queued:
 ```js
 {
   _id: "<random, not the session id>",
-  user_id: null,               // for when there are accounts
   visitor_id: "<random>",      // X-Visitor-Id, when the browser sends one
   kind: "document",
   started_at, expires_at,
@@ -193,7 +192,7 @@ curl -s '<upload_url>' \
   --form-string '<field>=<value>' \
   -F 'file=@photo.jpg'
 
-# 3. report the upload; the file comes back ready
+# 3. report the upload, which makes the file ready
 curl -s -X POST http://localhost:8080/api/v1/files/<id>/complete
 
 # 4. queue the edit: halve it, then save as WebP
@@ -237,7 +236,7 @@ repository. Change both together or the queue protocol breaks. It also holds the
 accepted-upload table the API screens declared types against.
 
 Collections: `files`, `jobs`, `sessions` and `usage_sessions`. Indexes are created on boot (`expires_at`,
-`status` + `updated_at`, `file_id`, `status`).
+`status` + `created_at`, `file_id`, `session_id` + `seq`).
 
 ## Adding a new file family
 
